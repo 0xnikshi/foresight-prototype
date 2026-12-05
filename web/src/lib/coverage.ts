@@ -2,7 +2,8 @@
  * Coverage wording for the onboarding preview: "Priya will have no Holiday calendar".
  * A gap is a required slot with no rule and no default; an exclusion is one a rule emptied on purpose.
  */
-import type { CoverageEntry } from "@/api/types";
+import type { CoverageEntry, CoverageSpan } from "@/api/types";
+import { fmtDate } from "./format";
 
 /** "Priya Sharma" → "Priya". An empty name becomes "This person". */
 export const firstName = (name: string) => name.trim().split(/\s+/)[0] || "This person";
@@ -31,15 +32,25 @@ function sentence(names: string[], rest: string): string {
   return names.length > 3 ? `${names.length} people ${rest} (${list})` : `${list} ${rest}`;
 }
 
-/** Entries grouped by policy type, in first-seen order: [typeName, employee names]. */
-function byType(entries: CoverageEntry[]): [string, string[]][] {
-  const groups = new Map<string, string[]>();
-  for (const e of entries) groups.set(e.policyTypeName, [...(groups.get(e.policyTypeName) ?? []), e.employeeName]);
-  return [...groups];
+/** " from Dec 5, 2026 until Jun 1, 2027", " from Mar 1, 2027", or "" when it simply holds from the preview date on. */
+function when(e: { from: string; until?: string | null }, date: string): string {
+  if (e.until) return ` from ${fmtDate(e.from)} until ${fmtDate(e.until)}`;
+  return e.from === date ? "" : ` from ${fmtDate(e.from)}`;
 }
 
-/** For rule previews, one sentence per slot: "5 people will have no Holiday calendar (Ava Chen, …)". */
-export const peopleMissing = (gaps: CoverageEntry[]) => byType(gaps).map(([type, names]) => sentence(names, `will have no ${type}`));
+/** One sentence per distinct predicate (slot and span), naming everyone it applies to, in first-seen order. */
+function grouped<T extends CoverageEntry>(entries: T[], predicate: (e: T) => string): string[] {
+  const groups = new Map<string, string[]>();
+  for (const e of entries) groups.set(predicate(e), [...(groups.get(predicate(e)) ?? []), e.employeeName]);
+  return [...groups].map(([rest, names]) => sentence(names, rest));
+}
 
-/** Gaps a rule change fixes: "Priya Sharma will now have a Holiday calendar". */
-export const peopleResolved = (resolved: CoverageEntry[]) => byType(resolved).map(([type, names]) => sentence(names, `will now have a ${type}`));
+/**
+ * For rule previews, one sentence per slot and span: "5 people will have no Holiday calendar (Ava Chen, …)", or with
+ * the span when it isn't simply "from `date` (the preview date) on": "… from Dec 5, 2026 until Jun 1, 2027 (…)".
+ */
+export const peopleMissing = (gaps: CoverageSpan[], date: string) => grouped(gaps, (g) => `will have no ${g.policyTypeName}${when(g, date)}`);
+
+/** Gaps a rule change fixes: "Priya Sharma will now have a Holiday calendar" (" from Jan 1, 2027" if later). */
+export const peopleResolved = (resolved: (CoverageEntry & { from: string })[], date: string) =>
+  grouped(resolved, (r) => `will now have a ${r.policyTypeName}${when(r, date)}`);

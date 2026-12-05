@@ -16,6 +16,7 @@ import { evaluate, inputsOf } from "../domain/selector.js";
 import type { AttrValue, ISODate, Rule, Selector } from "../domain/types.js";
 import { unlockUser } from "./auth.js";
 import { compareCoverage, coverageIn, type ChangeCoverage } from "./coverage.js";
+import { changeDates } from "./forecast.js";
 import { reconcile, resolveFlat, type Scope } from "./reconciler.js";
 
 export class CommandError extends Error {
@@ -414,10 +415,22 @@ export function previewHire(db: DB, input: HireInput, actor: string): Preview {
 /** A preview that also says who would be left without a required policy (and whose gap it fixes). */
 export type CoveragePreview = Preview & { coverage: ChangeCoverage };
 
-/** `preview` plus coverage of the same people on the same date, before and after the change. */
-function previewCoverage(db: DB, date: ISODate, scope: Scope, mutate: () => void): CoveragePreview {
-  const { preview: p, before, after } = previewWith(db, date, scope, mutate, () => coverageIn(db, date, scope));
-  return { ...p, coverage: compareCoverage(before, after) };
+/**
+ * `preview` plus company-wide coverage before and after a rule change, checked on every date from today to the
+ * latest of the rule's boundaries (old and new `effectiveFrom`/`effectiveTo`), not just on `date`. Moving
+ * "US holiday calendar" to start next June leaves US staff without one until then, and an earlier end date
+ * leaves them without one from that date; neither shows on the start date alone.
+ * Coverage only changes when an effective-dated input does, so today plus each `changeDates` date in the
+ * window (and the edited rule's new boundaries, which exist only inside the rollback) is every state there is.
+ */
+function previewRuleCoverage(db: DB, date: ISODate, bounds: (ISODate | null)[], mutate: () => void): CoveragePreview {
+  const today = getClock(db);
+  const known = bounds.filter((d): d is ISODate => d !== null);
+  const end = [date, ...known].reduce((a, b) => (b > a ? b : a));
+  const dates = [...new Set([today, ...changeDates(db, today, end).keys(), ...known.filter((d) => d > today && d <= end)])].sort();
+  const inspect = () => dates.map((d) => coverageIn(db, d, "all"));
+  const { preview: p, before, after } = previewWith(db, date, "all", mutate, inspect);
+  return { ...p, coverage: compareCoverage(dates.map((d, i) => ({ date: d, before: before[i]!, after: after[i]! }))) };
 }
 
 export function previewUpdate(db: DB, id: string, input: UpdateInput, actor: string): CoveragePreview {
@@ -430,23 +443,28 @@ export function previewUpdate(db: DB, id: string, input: UpdateInput, actor: str
     for (const m of [current?.attributes.managerId, input.changes.managerId]) if (typeof m === "string") scope.push(m);
   // Coverage is checked for the person themselves (e.g. relocating to a country with no holiday-calendar rule).
   const { preview: p, before, after } = previewWith(db, date, scope, () => void applyUpdate(db, id, input, actor), () => coverageIn(db, date, [id]));
-  return { ...p, coverage: compareCoverage(before, after) };
+  return { ...p, coverage: compareCoverage([{ date, before, after }]) };
 }
 
 // Rule previews check coverage company-wide: deleting "US holiday calendar" leaves every US employee without one.
 export function previewRuleCreate(db: DB, input: RuleInput, actor: string): CoveragePreview {
-  return previewCoverage(db, atLeastToday(db, input.effectiveFrom), "all", () => void applyCreateRule(db, input, actor));
+  const bounds = [input.effectiveFrom, input.effectiveTo ?? null];
+  return previewRuleCoverage(db, atLeastToday(db, input.effectiveFrom), bounds, () => void applyCreateRule(db, input, actor));
 }
 
 export function previewRuleUpdate(db: DB, id: string, patch: Partial<RuleInput>, actor: string): CoveragePreview {
   const current = getRule(db, id);
   if (!current) throw new CommandError(`Rule ${id} not found`, 404);
   const from = patch.effectiveFrom ?? current.effectiveFrom;
-  return previewCoverage(db, atLeastToday(db, from), "all", () => void applyUpdateRule(db, id, patch, actor));
+  const to = patch.effectiveTo === undefined ? current.effectiveTo : patch.effectiveTo;
+  const bounds = [current.effectiveFrom, current.effectiveTo, from, to];
+  return previewRuleCoverage(db, atLeastToday(db, from), bounds, () => void applyUpdateRule(db, id, patch, actor));
 }
 
 export function previewRuleDelete(db: DB, id: string, actor: string): CoveragePreview {
-  return previewCoverage(db, getClock(db), "all", () => {
+  const current = getRule(db, id);
+  if (!current) throw new CommandError(`Rule ${id} not found`, 404);
+  return previewRuleCoverage(db, getClock(db), [current.effectiveFrom, current.effectiveTo], () => {
     applyDeleteRule(db, id, actor);
   });
 }

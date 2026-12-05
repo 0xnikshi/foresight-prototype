@@ -36,21 +36,40 @@ describe("onboarding coverage wording", () => {
     );
   });
 
+  const D = "2026-12-05";
+  const span = (e: CoverageEntry, from = D, until: string | null = null) => ({ ...e, isNew: true, from, until });
+
   it("rule previews say who would be left without what, grouped by slot", () => {
-    const hol = (name: string) => gap("Holiday calendar", undefined, name);
-    expect(peopleMissing([hol("Carla Diaz")])).toEqual(["Carla Diaz will have no Holiday calendar"]);
-    expect(peopleMissing([hol("Ava Chen"), hol("Ben Okafor")])).toEqual(["Ava Chen and Ben Okafor will have no Holiday calendar"]);
-    expect(peopleMissing(["Ava Chen", "Ben Okafor", "Carla Diaz", "Dev Patel", "Hector Ruiz"].map(hol))).toEqual([
+    const hol = (name: string) => span(gap("Holiday calendar", undefined, name));
+    expect(peopleMissing([hol("Carla Diaz")], D)).toEqual(["Carla Diaz will have no Holiday calendar"]);
+    expect(peopleMissing([hol("Ava Chen"), hol("Ben Okafor")], D)).toEqual(["Ava Chen and Ben Okafor will have no Holiday calendar"]);
+    expect(peopleMissing(["Ava Chen", "Ben Okafor", "Carla Diaz", "Dev Patel", "Hector Ruiz"].map(hol), D)).toEqual([
       "5 people will have no Holiday calendar (Ava Chen, Ben Okafor, Carla Diaz, Dev Patel and Hector Ruiz)",
     ]);
-    expect(peopleMissing([hol("Ava Chen"), gap("Pay schedule", undefined, "Ava Chen"), hol("Ben Okafor")])).toEqual([
+    expect(peopleMissing([hol("Ava Chen"), span(gap("Pay schedule", undefined, "Ava Chen")), hol("Ben Okafor")], D)).toEqual([
       "Ava Chen and Ben Okafor will have no Holiday calendar",
       "Ava Chen will have no Pay schedule",
     ]);
   });
 
-  it("and whose gap a rule change fixes", () => {
-    expect(peopleResolved([gap("Holiday calendar")])).toEqual(["Priya Sharma will now have a Holiday calendar"]);
-    expect(peopleResolved([])).toEqual([]);
+  it("says when, if the gap doesn't simply start on the preview date: a later rule start, or an earlier end", () => {
+    const hol = (name: string, from: string, until: string | null) => span(gap("Holiday calendar", undefined, name), from, until);
+    // R-010 moved to start next June: the preview is for Jun 1, but people are uncovered from today until then.
+    expect(peopleMissing([hol("Ava Chen", D, "2027-06-01"), hol("Ben Okafor", D, "2027-06-01")], "2027-06-01")).toEqual([
+      "Ava Chen and Ben Okafor will have no Holiday calendar from Dec 5, 2026 until Jun 1, 2027",
+    ]);
+    // R-010 ending in March: from then on.
+    expect(peopleMissing([hol("Ava Chen", "2027-03-01", null)], D)).toEqual(["Ava Chen will have no Holiday calendar from Mar 1, 2027"]);
+    // Different spans are separate sentences.
+    expect(peopleMissing([hol("Ava Chen", D, null), hol("Ben Okafor", "2027-03-01", null)], D)).toEqual([
+      "Ava Chen will have no Holiday calendar",
+      "Ben Okafor will have no Holiday calendar from Mar 1, 2027",
+    ]);
+  });
+
+  it("and whose gap a rule change fixes, and from when", () => {
+    expect(peopleResolved([{ ...gap("Holiday calendar"), from: D }], D)).toEqual(["Priya Sharma will now have a Holiday calendar"]);
+    expect(peopleResolved([{ ...gap("Holiday calendar"), from: "2027-01-01" }], D)).toEqual(["Priya Sharma will now have a Holiday calendar from Jan 1, 2027"]);
+    expect(peopleResolved([], D)).toEqual([]);
   });
 });

@@ -25,7 +25,7 @@ All dates are `YYYY-MM-DD`. Every route that takes `date` defaults to the system
 | `PATCH /api/employees/:id` | `{effectiveDate, changes: {attr: value}}` | Write result / preview diff at the effective date. A dry run also returns `coverage: {gaps, excluded}` for the person, each with `isNew` (caused by this change) |
 | `POST /api/employees/:id/terminate` | `{terminationDate}` | Write result |
 | `GET /api/rules` · `GET /api/rules/:id` | – | Current rules with English `condition` / one rule with `versions[]` |
-| `POST /api/rules` | `{name, policyId, priority, selector, effectiveFrom, effectiveTo?, tier?, effect?}` | 201 `{ruleId, …write result}`. Rule dry runs (here, PATCH and DELETE) also return company-wide `coverage: {gaps, excluded, resolved}`: gaps and exclusions marked `isNew`, plus gaps the change fixes |
+| `POST /api/rules` | `{name, policyId, priority, selector, effectiveFrom, effectiveTo?, tier?, effect?}` | 201 `{ruleId, …write result}`. Rule dry runs (here, PATCH and DELETE) also return company-wide `coverage: {gaps, excluded, resolved}`: gaps and exclusions marked `isNew`, plus gaps the change fixes. Coverage is checked on every date from today to the rule's latest start/end (old or new), so each entry carries `from`/`until` (`until` null = still so) and each resolved gap a `from` |
 | `PATCH /api/rules/:id` | Any subset of the fields above | New version, plus write result |
 | `DELETE /api/rules/:id` | – | Write result (soft delete) |
 | `GET /api/groups?date=` | – | Groups with members on the date, scheduled joins, and the rules that use each group |

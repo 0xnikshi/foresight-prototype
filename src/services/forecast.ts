@@ -22,8 +22,19 @@ export interface ForecastEntry {
 }
 
 export function forecast(db: DB, days: number): ForecastEntry[] {
-  const from = getClock(db);
-  const to = addDays(from, days);
+  const causes = changeDates(db, getClock(db), addDays(getClock(db), days));
+  return [...causes.keys()]
+    .sort()
+    .map((date) => ({ date, causes: causes.get(date)!, diff: diffAssignments(resolveFlat(db, addDays(date, -1), "all"), resolveFlat(db, date, "all")) }))
+    .filter((e) => !isEmptyDiff({ ...e.diff, reattributed: [] }));
+}
+
+/**
+ * Every date in (from, to] when an effective-dated input takes effect, with why. Assignments can only change on
+ * these dates, so checking `from` plus each of them covers every state in between (the rule-preview coverage
+ * check relies on this).
+ */
+export function changeDates(db: DB, from: ISODate, to: ISODate): Map<ISODate, string[]> {
   const inWindow = (d: string | null): d is string => !!d && d > from && d <= to;
   const causes = new Map<ISODate, string[]>();
   const add = (d: ISODate, why: string) => {
@@ -78,10 +89,7 @@ export function forecast(db: DB, days: number): ForecastEntry[] {
     }
   }
 
-  return [...causes.keys()]
-    .sort()
-    .map((date) => ({ date, causes: causes.get(date)!, diff: diffAssignments(resolveFlat(db, addDays(date, -1), "all"), resolveFlat(db, date, "all")) }))
-    .filter((e) => !isEmptyDiff({ ...e.diff, reattributed: [] }));
+  return causes;
 }
 
 /** Headline numbers for the dashboard. */

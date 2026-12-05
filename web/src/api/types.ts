@@ -226,11 +226,18 @@ export interface Stats {
 }
 
 /**
+ * A coverage entry in a change preview. `isNew`: caused by this change (false: it was already so).
+ * `from`/`until`: when it starts and stops within the dates checked (`until` null: still so on the last one).
+ */
+export type CoverageSpan = CoverageEntry & { isNew: boolean; from: string; until: string | null };
+
+/**
  * An attribute-change or rule preview: the diff, plus who would be left without a required policy.
- * `isNew`: caused by this change (false: it was already so). `resolved`: gaps the change fixes.
+ * Rule previews check every date from today to the rule's latest start/end, so a later start shows the gap
+ * until then. `resolved`: gaps the change fixes, from the date it fixes them.
  */
 export interface CoveragePreview extends Preview {
-  coverage: { gaps: (CoverageEntry & { isNew: boolean })[]; excluded: (CoverageEntry & { isNew: boolean })[]; resolved: CoverageEntry[] };
+  coverage: { gaps: CoverageSpan[]; excluded: CoverageSpan[]; resolved: (CoverageEntry & { from: string })[] };
 }
 
 /** One employee missing a required policy type, and why. */

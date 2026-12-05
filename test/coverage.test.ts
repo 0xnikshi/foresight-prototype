@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/api/app.js";
 import { openDb, type DB } from "../src/db/connection.js";
+import { getRule } from "../src/db/repo.js";
 import { seed } from "../src/db/seed.js";
 import { ensureUser } from "../src/services/auth.js";
 import * as cmd from "../src/services/commands.js";
-import { coverage } from "../src/services/coverage.js";
+import { compareCoverage, coverage, type CoverageEntry } from "../src/services/coverage.js";
 import { resolveMany } from "../src/services/reconciler.js";
 
 let db: DB;
@@ -198,6 +199,8 @@ describe("attribute-change preview flags coverage gaps the change would cause", 
           policyTypeName: "Holiday calendar",
           reason: "No rule matches and Holiday calendar has no default",
           isNew: true,
+          from: TODAY,
+          until: null,
         },
       ],
       excluded: [],
@@ -305,5 +308,58 @@ describe("rule previews flag coverage gaps company-wide", () => {
     expect(who(edit.coverage.gaps)).toEqual(US.map((id) => `${id}:holiday_calendar:new`));
     expect((await del("/api/rules/R-010")).status).toBe(200);
     expect(gapsOf()).toEqual(US.map((id) => `${id}:holiday_calendar`));
+  });
+});
+
+describe("rule previews check every date until the change takes effect, not just the day it does", () => {
+  const spans = (entries: { employeeId: string; policyTypeId: string; isNew: boolean; from: string; until: string | null }[]) =>
+    entries.map((e) => `${e.employeeId}:${e.policyTypeId}:${e.isNew ? "new" : "old"}:${e.from}→${e.until ?? "…"}`);
+  const US = ["E-001", "E-002", "E-003", "E-004", "E-006"];
+  const startOf = (id: string) => getRule(db, id)!.effectiveFrom;
+
+  it("moving the US holiday-calendar rule's start to next June leaves US staff without one from today until then", () => {
+    const start = startOf("R-010");
+    const p = cmd.previewRuleUpdate(db, "R-010", { effectiveFrom: "2027-06-01" }, "t");
+    expect(p.date).toBe("2027-06-01"); // on the new start date itself everyone is covered again …
+    expect(p.diff.removed).toEqual([]);
+    expect(spans(p.coverage.gaps)).toEqual(US.map((id) => `${id}:holiday_calendar:new:${TODAY}→2027-06-01`)); // … but not before it
+    expect(startOf("R-010")).toBe(start); // nothing saved
+    expect(gapsOf()).toEqual([]);
+  });
+
+  it("an earlier end date is checked too: ending the rule next March leaves them without one from then on", () => {
+    const p = cmd.previewRuleUpdate(db, "R-010", { effectiveTo: "2027-03-01" }, "t");
+    expect(p.date).toBe(TODAY);
+    expect(spans(p.coverage.gaps)).toEqual(US.map((id) => `${id}:holiday_calendar:new:2027-03-01→…`));
+  });
+
+  it("a future-dated rule that fills a gap: the gap stays until it starts, and is resolved from then", () => {
+    hirePriya();
+    const p = cmd.previewRuleCreate(
+      db,
+      { name: "Indian holiday calendar", policyId: "hol.in", selector: { attr: "country", op: "eq", value: "IN" }, tier: "rule", effect: "include", priority: 10, effectiveFrom: "2027-01-01", effectiveTo: null },
+      "t",
+    );
+    expect(spans(p.coverage.gaps)).toEqual([`E-007:holiday_calendar:old:${TODAY}→2027-01-01`]);
+    expect(p.coverage.resolved.map((r) => `${r.employeeId}:${r.policyTypeId}:${r.from}`)).toEqual(["E-007:holiday_calendar:2027-01-01"]);
+  });
+
+  it("a gap that closes and reopens is reported as two spans, each saying whether the change caused it", () => {
+    const g = (id: string): CoverageEntry => ({ employeeId: id, employeeName: id, policyTypeId: "holiday_calendar", policyTypeName: "Holiday calendar", reason: "No rule" });
+    const none = { gaps: [], excluded: [] };
+    const c = compareCoverage([
+      { date: "2027-01-01", before: { gaps: [g("B")], excluded: [] }, after: { gaps: [g("A")], excluded: [] } },
+      { date: "2027-02-01", before: none, after: none },
+      { date: "2027-03-01", before: { gaps: [g("A")], excluded: [] }, after: { gaps: [g("A")], excluded: [] } },
+    ]);
+    expect(spans(c.gaps)).toEqual(["A:holiday_calendar:new:2027-01-01→2027-02-01", "A:holiday_calendar:old:2027-03-01→…"]);
+    expect(c.resolved.map((r) => `${r.employeeId}:${r.from}`)).toEqual(["B:2027-01-01"]);
+  });
+
+  it("PATCH /api/rules/:id?dryRun=true returns the span", async () => {
+    const { patch } = await signedInApi();
+    const body = (await (await patch("/api/rules/R-010?dryRun=true", { effectiveFrom: "2027-06-01" })).json()) as { coverage: { gaps: { from: string; until: string | null }[] } };
+    expect(body.coverage.gaps).toHaveLength(5);
+    expect(body.coverage.gaps.every((g) => g.from === TODAY && g.until === "2027-06-01")).toBe(true);
   });
 });

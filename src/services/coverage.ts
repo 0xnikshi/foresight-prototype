@@ -25,31 +25,63 @@ export interface CoverageEntry {
   reason: string;
 }
 
-/** A coverage entry in a change preview: `isNew` when the change causes it, false when it was already so. */
-export type ChangedCoverageEntry = CoverageEntry & { isNew: boolean };
+/**
+ * A coverage entry in a change preview. `isNew`: the change causes it (false: it was already so).
+ * `from`/`until`: the span it lasts within the dates checked; `until` null means it is still so on the last date.
+ */
+export type ChangedCoverageEntry = CoverageEntry & { isNew: boolean; from: ISODate; until: ISODate | null };
 export interface ChangeCoverage {
   /** Gaps after the change. */
   gaps: ChangedCoverageEntry[];
   /** Deliberate exclusions after the change. */
   excluded: ChangedCoverageEntry[];
-  /** Gaps the change fixes (there before, gone after), e.g. writing the first India holiday-calendar rule. */
-  resolved: CoverageEntry[];
+  /** Gaps the change fixes, from the first date it fixes them, e.g. writing the first India holiday-calendar rule. */
+  resolved: (CoverageEntry & { from: ISODate })[];
 }
 type Entries = Pick<Coverage, "gaps" | "excluded">;
 
-/** Compare coverage before and after a change (one employee or many), marking what the change itself causes. */
-export function compareCoverage(before: Entries, after: Entries): ChangeCoverage {
-  const key = (e: CoverageEntry) => `${e.employeeId}\u0000${e.policyTypeId}`;
-  const mark = (now: CoverageEntry[], was: CoverageEntry[]) => {
-    const had = new Set(was.map(key));
-    return now.map((e) => ({ ...e, isNew: !had.has(key(e)) }));
-  };
-  const stillMissing = new Set(after.gaps.map(key));
-  return {
-    gaps: mark(after.gaps, before.gaps),
-    excluded: mark(after.excluded, before.excluded),
-    resolved: before.gaps.filter((g) => !stillMissing.has(key(g))),
-  };
+/** Coverage on one date, before and after a change. */
+export interface CoverageCheck {
+  date: ISODate;
+  before: Entries;
+  after: Entries;
+}
+
+const keyOf = (e: CoverageEntry) => `${e.employeeId}\u0000${e.policyTypeId}`;
+
+/** One entry per unbroken span of dates a person is missing a slot after the change (it can close and reopen). */
+function spans(checks: CoverageCheck[], kind: keyof Entries): ChangedCoverageEntry[] {
+  const out: ChangedCoverageEntry[] = [];
+  const open = new Map<string, ChangedCoverageEntry>();
+  for (const { date, before, after } of checks) {
+    const had = new Set(before[kind].map(keyOf));
+    const now = new Map(after[kind].map((e) => [keyOf(e), e]));
+    for (const [k, span] of open) if (!now.has(k)) (span.until = date), open.delete(k);
+    for (const [k, e] of now) {
+      const span = open.get(k);
+      if (span) span.isNew ||= !had.has(k);
+      else {
+        const fresh = { ...e, isNew: !had.has(k), from: date, until: null };
+        open.set(k, fresh);
+        out.push(fresh);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Compare coverage before and after a change (one employee or many), on one date or several in date order,
+ * marking what the change itself causes. Rule previews pass every date from today to the rule's latest
+ * boundary, so moving a rule's start later reports the people left uncovered until then.
+ */
+export function compareCoverage(checks: CoverageCheck[]): ChangeCoverage {
+  const resolved = new Map<string, ChangeCoverage["resolved"][number]>();
+  for (const { date, before, after } of checks) {
+    const stillMissing = new Set(after.gaps.map(keyOf));
+    for (const g of before.gaps) if (!stillMissing.has(keyOf(g)) && !resolved.has(keyOf(g))) resolved.set(keyOf(g), { ...g, from: date });
+  }
+  return { gaps: spans(checks, "gaps"), excluded: spans(checks, "excluded"), resolved: [...resolved.values()] };
 }
 
 export interface Coverage {

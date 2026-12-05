@@ -97,10 +97,13 @@ const outcome = ref<{
 } | null>(null);
 
 /** Company-wide coverage in a preview: who this rule change would leave without a required policy, and whose gap it fixes. */
-const gapsOf = (c: CoveragePreview["coverage"] | undefined, isNew: boolean) => peopleMissing(c?.gaps.filter((g) => g.isNew === isNew) ?? []);
-const newGaps = computed(() => gapsOf(outcome.value?.coverage, true));
-const oldGaps = computed(() => gapsOf(outcome.value?.coverage, false));
-const fixed = computed(() => peopleResolved(outcome.value?.coverage?.resolved ?? []));
+// Rule previews check every date from today until the change takes effect, so a gap may carry its own dates.
+const gapsOf = (p: Pick<CoveragePreview, "coverage" | "date"> | undefined, isNew: boolean) =>
+  p ? peopleMissing(p.coverage.gaps.filter((g) => g.isNew === isNew), p.date) : [];
+const shown = computed(() => (outcome.value?.coverage ? { coverage: outcome.value.coverage, date: outcome.value.date! } : undefined));
+const newGaps = computed(() => gapsOf(shown.value, true));
+const oldGaps = computed(() => gapsOf(shown.value, false));
+const fixed = computed(() => (shown.value ? peopleResolved(shown.value.coverage.resolved, shown.value.date) : []));
 
 /** Set by a save so the "Saved." panel survives the form resetting. */
 let keepOutcome = false;
@@ -176,7 +179,7 @@ async function onSave() {
   if (!b) return;
   // Re-check the rule as it is now; only ask when this change itself would leave someone without a required policy.
   const p = await previewOf(b);
-  const missing = gapsOf(p.coverage, true);
+  const missing = gapsOf(p, true);
   if (missing.length) {
     outcome.value = { kind: "preview", date: p.date, summary: p.diff.summary, warnings: p.warnings, diff: p.diff, coverage: p.coverage };
     const ok = await confirm({
