@@ -225,6 +225,12 @@ export interface Stats {
   events: number;
 }
 
+/** An attribute-change preview: the diff, plus required slots the person would be left without. */
+export interface UpdatePreview extends Preview {
+  /** `isNew`: caused by this change (false: it was already so before). */
+  coverage: { gaps: (CoverageEntry & { isNew: boolean })[]; excluded: (CoverageEntry & { isNew: boolean })[] };
+}
+
 /** One employee missing a required policy type, and why. */
 export interface CoverageEntry {
   employeeId: string;

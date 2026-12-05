@@ -29,7 +29,7 @@ Sign in with **`admin` / `foresight@123`**. The API checks the password and issu
 Each API start seeds a fresh in-memory sample company: **6 employees with seven years of history** (12 policy types, 45 rules), with the system date pinned to **2026-12-05** so the demo is reproducible. The seed doesn't insert rows directly. It *replays* the company's life from its founding on 2019-03-01 through the real commands, running the nightly job on every date where something changed on its own, and stamps the audit trail with the historical dates. Set `DB_PATH=foresight.db` to persist data and `CLOCK=YYYY-MM-DD` to change the start date.
 
 ```bash
-npm test          # 82 API tests (drift fuzz test, forecast check, seeded history, schedules/parental/clock-in, coverage check, auth, lockout, per-IP throttling, unlock) + 30 UI tests (audit wording, readable change details, rule builder, coverage wording)
+npm test          # 88 API tests (drift fuzz test, forecast check, seeded history, schedules/parental/clock-in, coverage check, auth, lockout, per-IP throttling, unlock) + 31 UI tests (audit wording, readable change details, rule builder, coverage wording)
 npm run typecheck # tsc for the API, vue-tsc for the UI
 npm run build     # production build of the UI into web/dist
 ```
@@ -62,7 +62,7 @@ Rules arrive in waves as the company grows. R-005 (Tenured PTO) was edited from 
 | Onboarding preview | Onboard → **Preview policies**. Shows every policy and its reason before the employee exists, plus knock-on effects (the manager may become a manager). |
 | Rule impact preview | Rules → edit any rule → **Preview impact** (who gains or loses what, plus tie warnings) |
 | Audit | Audit log tab, or `GET /api/employees/E-003/explain?date=2026-12-05` |
-| Coverage gap | Onboard someone with **country = India** → **Preview policies** warns they'll have no Holiday calendar (no rule, no default), and **Create employee** asks before saving. Once hired, the dashboard's **Coverage** card keeps flagging it. Rules → new rule *Country is India* → Indian Public Holidays clears it. Dev's missing work schedule is listed as "left out on purpose", not a gap. |
+| Coverage gap | Onboard someone with **country = India** → **Preview policies** warns they'll have no Holiday calendar (no rule, no default), and **Create employee** asks before saving. Once hired, the dashboard's **Coverage** card keeps flagging it. Relocating Emma to India warns the same way in **Change attributes**. Rules → new rule *Country is India* → Indian Public Holidays clears it. Dev's missing work schedule is listed as "left out on purpose", not a gap. |
 | What changes next? | Dashboard → **Upcoming changes** lists every date something will change on its own, with the reason and the diff. **Fast-forward to …** jumps there. |
 
 ```bash
@@ -154,7 +154,7 @@ flowchart LR
 
 - **Writing rules.** A form builds the condition (*all* or *any* of rows like `Tenure at least 2 years`) from known values, groups and people, with a live English preview. JSON is an advanced toggle.
 - **Precedence you can see.** Rules are listed per slot in precedence order, so the list *is* the conflict policy. Every save previews who gains and loses what, and warns about real ties.
-- **Onboarding and attribute changes.** Before a hire is saved, the form shows every policy they'll get and why, any required slot they'd miss ("Priya will have no Holiday calendar"), and knock-on effects for others. A relocation or department change shows what's gained and lost on its effective date before saving.
+- **Onboarding and attribute changes.** Before a hire is saved, the form shows every policy they'll get and why, any required slot they'd miss ("Priya will have no Holiday calendar"), and knock-on effects for others. A relocation or department change previews what's gained and lost on its effective date, gaps included.
 - **Explainability.** Each policy shows its deciding rule, and "matched but did not apply" answers "why *not* X?".
 
 ### Initial setup (steps 3–4 built; 1–2 seeded here)

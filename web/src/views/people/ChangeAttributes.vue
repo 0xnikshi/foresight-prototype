@@ -6,10 +6,12 @@
  * would still match California rules).
  */
 import { api, type UpdateInput } from "@/api/client";
-import type { Attributes, Preview } from "@/api/types";
+import type { Attributes, UpdatePreview } from "@/api/types";
 import AppIcon from "@/components/AppIcon.vue";
 import DiffList from "@/components/DiffList.vue";
+import { confirm } from "@/composables/useConfirm";
 import { toast } from "@/composables/useToast";
+import { changeSentence, excludedNote } from "@/lib/coverage";
 import { fmtDate } from "@/lib/format";
 import { ATTR_LABEL, OPT, isOptionKey, optionLabel, type EditableAttr } from "@/lib/options";
 import { dataChanged, nameOf, store } from "@/stores/app";
@@ -22,7 +24,7 @@ const key = ref<EditableAttr>("department");
 const value = ref("");
 const usState = ref("");
 const date = ref(props.defaultDate);
-const preview = ref<Preview | null>(null);
+const preview = ref<UpdatePreview | null>(null);
 const invalid = ref(false);
 
 const current = computed(() => props.attributes[key.value] ?? null);
@@ -52,6 +54,12 @@ function body(): UpdateInput | null {
   return { effectiveDate: date.value, changes };
 }
 
+/** Required slots the change would leave empty (e.g. no holiday calendar after a move to India). */
+const newGaps = computed(() => preview.value?.coverage.gaps.filter((g) => g.isNew) ?? []);
+const oldGaps = computed(() => preview.value?.coverage.gaps.filter((g) => !g.isNew) ?? []);
+const newExclusions = computed(() => preview.value?.coverage.excluded.filter((e) => e.isNew) ?? []);
+const warning = computed(() => changeSentence(nameOf(props.personId), newGaps.value));
+
 async function onPreview() {
   const b = body();
   if (b) preview.value = await api.employees.previewUpdate(props.personId, b);
@@ -60,6 +68,17 @@ async function onPreview() {
 async function onSave() {
   const b = body();
   if (!b) return;
+  // Re-check against the change as it is now; only ask when the change itself would leave a required slot empty.
+  preview.value = await api.employees.previewUpdate(props.personId, b);
+  if (newGaps.value.length) {
+    const ok = await confirm({
+      title: `${warning.value}`,
+      message: newGaps.value.map((g) => `${g.policyTypeName}: ${g.reason}.`).join(" "),
+      note: "Everyone needs one. You can add a rule on the Rules page before or after saving; the dashboard's Coverage card flags it until then.",
+      confirmLabel: "Save anyway",
+    });
+    if (!ok) return;
+  }
   const r = await api.employees.update(props.personId, b);
   const future = b.effectiveDate > store.clock ? ". Future-dated: it applies automatically on that date (see Upcoming changes)." : "";
   toast("Change saved", `Today: ${r.assignments.summary}${future}`, r.assignments);
@@ -106,8 +125,21 @@ async function onSave() {
       Currently: <b style="font-weight: 500; color: var(--ink)">{{ currentLabel }}</b>
     </div>
     <div v-if="preview" style="margin-top: 10px">
+      <div v-if="warning" class="warn cov-warn" data-testid="change-coverage-warning">
+        <b>⚠ {{ warning }}.</b>
+        <div v-for="g in newGaps" :key="g.policyTypeId">{{ g.policyTypeName }}: {{ g.reason }}.</div>
+        <div>Everyone needs one. Add a rule on the <RouterLink to="/rules">Rules page</RouterLink> before or after saving; until then the dashboard's Coverage card flags it.</div>
+      </div>
+      <div v-if="oldGaps.length" class="muted cov-note">Already missing before this change: {{ oldGaps.map((g) => g.policyTypeName).join(", ") }}.</div>
+      <div v-if="newExclusions.length" class="muted cov-note">Left out on purpose: {{ excludedNote(newExclusions) }}.</div>
       <div class="muted" style="margin-bottom: 6px">If saved, on <b>{{ fmtDate(preview.date) }}</b>:</div>
       <DiffList :diff="preview.diff" show-who />
     </div>
   </details>
 </template>
+
+<style scoped>
+.cov-warn { margin: 0 0 10px; font-size: 12.5px; display: flex; flex-direction: column; gap: 4px; }
+.cov-warn a { color: inherit; text-decoration: underline; }
+.cov-note { font-size: 12px; margin: 0 0 8px; }
+</style>

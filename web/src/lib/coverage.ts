@@ -16,5 +16,11 @@ export function missingSentence(name: string, gaps: CoverageEntry[]): string | n
   return `${firstName(name)} will have no ${either(gaps.map((g) => g.policyTypeName))}`;
 }
 
+/** "After this change, Emma will have no Holiday calendar", or null. For the attribute-change preview. */
+export function changeSentence(name: string, gaps: CoverageEntry[]): string | null {
+  const s = missingSentence(name, gaps);
+  return s && `After this change, ${s}`;
+}
+
 /** "Work schedule (Excluded by rule "Contractors set their own hours")" per deliberate exclusion. */
 export const excludedNote = (excluded: CoverageEntry[]) => excluded.map((e) => `${e.policyTypeName} (${e.reason})`).join("; ");

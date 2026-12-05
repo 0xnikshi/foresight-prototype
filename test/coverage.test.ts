@@ -105,6 +105,8 @@ async function signedInApi() {
     get: (path: string, auth = true) => app.request(path, { headers: headers(auth) }),
     post: (path: string, body: unknown) =>
       app.request(path, { method: "POST", headers: { ...headers(true), "content-type": "application/json" }, body: JSON.stringify(body) }),
+    patch: (path: string, body: unknown) =>
+      app.request(path, { method: "PATCH", headers: { ...headers(true), "content-type": "application/json" }, body: JSON.stringify(body) }),
   };
 }
 
@@ -174,5 +176,72 @@ describe("onboarding preview flags coverage gaps before the hire is saved", () =
     const p = (await (await post("/api/employees?dryRun=true", hire({ country: "US", state: "NY", employmentType: "contractor" }))).json()) as HirePreview;
     expect(p.coverage.gaps).toEqual([]);
     expect(p.coverage.excluded).toEqual([expect.objectContaining({ policyTypeId: "work_schedule", reason: 'Excluded by rule "Contractors set their own hours"' })]);
+  });
+});
+
+describe("attribute-change preview flags coverage gaps the change would cause", () => {
+  const relocate = (id: string, country: string, effectiveDate = TODAY) =>
+    cmd.previewUpdate(db, id, { effectiveDate, changes: { country, state: null } }, "t");
+  const attrsOf = (id: string) =>
+    (db.prepare(`SELECT attributes FROM employee_versions WHERE employee_id = ? ORDER BY valid_from DESC LIMIT 1`).get(id) as { attributes: string }).attributes;
+
+  it("relocating Emma from Berlin to India would leave her without a holiday calendar; the preview says so and saves nothing", () => {
+    const before = attrsOf("E-005");
+    const p = relocate("E-005", "IN");
+    expect(p.coverage).toEqual({
+      gaps: [
+        {
+          employeeId: "E-005",
+          employeeName: "Emma Schmidt",
+          policyTypeId: "holiday_calendar",
+          policyTypeName: "Holiday calendar",
+          reason: "No rule matches and Holiday calendar has no default",
+          isNew: true,
+        },
+      ],
+      excluded: [],
+    });
+    expect(p.diff.removed.map((a) => a.policyId)).toContain("hol.de");
+    expect(attrsOf("E-005")).toBe(before);
+    expect(gapsOf()).toEqual([]);
+  });
+
+  it("a change that keeps everyone covered has no gaps, and a rule written first clears the warning", () => {
+    expect(cmd.previewUpdate(db, "E-003", { effectiveDate: TODAY, changes: { state: "CA" } }, "t").coverage).toEqual({ gaps: [], excluded: [] });
+    rule("Indian holiday calendar", "hol.in", { attr: "country", op: "eq", value: "IN" });
+    expect(relocate("E-005", "IN").coverage.gaps).toEqual([]);
+  });
+
+  it("marks gaps that were already there as not caused by the change", () => {
+    cmd.deleteRule(db, "R-010", "t"); // every US employee now lacks a holiday calendar
+    const p = cmd.previewUpdate(db, "E-003", { effectiveDate: TODAY, changes: { department: "Sales" } }, "t");
+    expect(p.coverage.gaps.map((g) => [g.policyTypeId, g.isNew])).toEqual([["holiday_calendar", false]]);
+  });
+
+  it("checks a future-dated change on its effective date", () => {
+    const p = relocate("E-002", "IN", "2027-02-01");
+    expect(p.date).toBe("2027-02-01");
+    expect(p.coverage.gaps.map((g) => `${g.employeeId}:${g.policyTypeId}:${g.isNew}`)).toEqual(["E-002:holiday_calendar:true"]);
+  });
+
+  it("a new exclusion (Carla becoming a contractor) is listed as deliberate, not as a gap", () => {
+    const p = cmd.previewUpdate(db, "E-003", { effectiveDate: TODAY, changes: { employmentType: "contractor" } }, "t");
+    expect(p.coverage.gaps).toEqual([]);
+    expect(p.coverage.excluded).toEqual([expect.objectContaining({ policyTypeId: "work_schedule", isNew: true, reason: 'Excluded by rule "Contractors set their own hours"' })]);
+    // Dev was already excluded, so changing his department doesn't flag it as new.
+    const dev = cmd.previewUpdate(db, "E-004", { effectiveDate: TODAY, changes: { department: "Sales" } }, "t");
+    expect(dev.coverage.excluded.map((e) => e.isNew)).toEqual([false]);
+  });
+
+  it("PATCH /api/employees/:id?dryRun=true returns the coverage, and saving produces the gap the dashboard shows", async () => {
+    const { patch } = await signedInApi();
+    const change = { effectiveDate: TODAY, changes: { country: "IN", state: null } };
+    const res = await patch("/api/employees/E-005?dryRun=true", change);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { dryRun: boolean; coverage: { gaps: { policyTypeId: string; isNew: boolean }[] } };
+    expect(body.dryRun).toBe(true);
+    expect(body.coverage.gaps).toEqual([expect.objectContaining({ policyTypeId: "holiday_calendar", isNew: true })]);
+    expect((await patch("/api/employees/E-005", change)).status).toBe(200);
+    expect(gapsOf()).toEqual(["E-005:holiday_calendar"]);
   });
 });

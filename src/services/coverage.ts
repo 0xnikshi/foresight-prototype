@@ -25,6 +25,22 @@ export interface CoverageEntry {
   reason: string;
 }
 
+/** A coverage entry in a change preview: `isNew` when the change causes it, false when it was already so. */
+export type ChangedCoverageEntry = CoverageEntry & { isNew: boolean };
+export interface ChangeCoverage {
+  gaps: ChangedCoverageEntry[];
+  excluded: ChangedCoverageEntry[];
+}
+
+/** Compare one employee's coverage before and after a change, marking what the change itself causes. */
+export function compareCoverage(before: Pick<Coverage, "gaps" | "excluded">, after: Pick<Coverage, "gaps" | "excluded">): ChangeCoverage {
+  const mark = (now: CoverageEntry[], was: CoverageEntry[]) => {
+    const had = new Set(was.map((e) => e.policyTypeId));
+    return now.map((e) => ({ ...e, isNew: !had.has(e.policyTypeId) }));
+  };
+  return { gaps: mark(after.gaps, before.gaps), excluded: mark(after.excluded, before.excluded) };
+}
+
 export interface Coverage {
   date: ISODate;
   /** Employees employed on the date (everyone checked). */

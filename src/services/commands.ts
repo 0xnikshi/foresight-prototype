@@ -15,7 +15,8 @@ import { diffAssignments, type AssignmentDiff } from "../domain/diff.js";
 import { evaluate, inputsOf } from "../domain/selector.js";
 import type { AttrValue, ISODate, Rule, Selector } from "../domain/types.js";
 import { unlockUser } from "./auth.js";
-import { reconcile, resolveFlat, type Scope } from "./reconciler.js";
+import { compareCoverage, coverageOf, requiredTypeIds, type ChangeCoverage } from "./coverage.js";
+import { reconcile, resolveFlat, resolveMany, type Scope } from "./reconciler.js";
 
 export class CommandError extends Error {
   constructor(
@@ -387,12 +388,18 @@ export interface Preview {
  * transaction, resolve again, and diff. Uses no preview-specific logic.
  */
 function preview(db: DB, date: ISODate, scope: Scope, mutate: () => { warnings?: string[] } | void): Preview {
+  return previewWith(db, date, scope, mutate, () => undefined).preview;
+}
+
+/** `preview`, plus `inspect()` run before the change and again inside the rolled-back transaction after it. */
+function previewWith<T>(db: DB, date: ISODate, scope: Scope, mutate: () => { warnings?: string[] } | void, inspect: () => T) {
   const before = resolveFlat(db, date, scope);
-  const { after, warnings } = withRollback(db, () => {
+  const was = inspect();
+  const { after, now, warnings } = withRollback(db, () => {
     const r = mutate();
-    return { after: resolveFlat(db, date, scope), warnings: (r && r.warnings) || [] };
+    return { after: resolveFlat(db, date, scope), now: inspect(), warnings: (r && r.warnings) || [] };
   });
-  return { date, diff: diffAssignments(before, after), warnings };
+  return { preview: { date, diff: diffAssignments(before, after), warnings } as Preview, before: was, after: now };
 }
 
 const atLeastToday = (db: DB, d: ISODate) => (d > getClock(db) ? d : getClock(db));
@@ -404,7 +411,10 @@ export function previewHire(db: DB, input: HireInput, actor: string): Preview {
   });
 }
 
-export function previewUpdate(db: DB, id: string, input: UpdateInput, actor: string): Preview {
+/** An attribute-change preview also says which required policies the person would be left without. */
+export type UpdatePreview = Preview & { coverage: ChangeCoverage };
+
+export function previewUpdate(db: DB, id: string, input: UpdateInput, actor: string): UpdatePreview {
   const emp = getEmployee(db, id);
   if (!emp) throw new CommandError(`Employee ${id} not found`, 404);
   const date = atLeastToday(db, input.effectiveDate);
@@ -412,9 +422,14 @@ export function previewUpdate(db: DB, id: string, input: UpdateInput, actor: str
   const scope = [id];
   if ("managerId" in input.changes)
     for (const m of [current?.attributes.managerId, input.changes.managerId]) if (typeof m === "string") scope.push(m);
-  return preview(db, date, scope, () => {
-    applyUpdate(db, id, input, actor);
-  });
+  // Coverage on the effective date, before and after (e.g. relocating to a country with no holiday-calendar rule).
+  const required = requiredTypeIds(db);
+  const coverageNow = () => {
+    const r = resolveMany(db, date, [id])[0];
+    return r ? coverageOf(r, required, emp.name) : { gaps: [], excluded: [] };
+  };
+  const { preview: p, before, after } = previewWith(db, date, scope, () => void applyUpdate(db, id, input, actor), coverageNow);
+  return { ...p, coverage: compareCoverage(before, after) };
 }
 
 export function previewRuleCreate(db: DB, input: RuleInput, actor: string): Preview {

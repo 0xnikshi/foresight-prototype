@@ -23,6 +23,7 @@ import type {
   RuleInput,
   Stats,
   UpcomingEntry,
+  UpdatePreview,
 } from "./types";
 
 export class ApiError extends Error {
@@ -108,7 +109,7 @@ export const api = {
     explain: (id: string, date: ISODate) => request<Explanation>(`/employees/${id}/explain${qs({ date })}`),
     previewHire: (body: HireInput) => request<HirePreview>("/employees?dryRun=true", { method: "POST", body }),
     hire: (body: HireInput) => request<CommandResult>("/employees", { method: "POST", body }),
-    previewUpdate: (id: string, body: UpdateInput) => request<Preview>(`/employees/${id}?dryRun=true`, { method: "PATCH", body }),
+    previewUpdate: (id: string, body: UpdateInput) => request<UpdatePreview>(`/employees/${id}?dryRun=true`, { method: "PATCH", body }),
     update: (id: string, body: UpdateInput) => request<CommandResult>(`/employees/${id}`, { method: "PATCH", body }),
     previewTerminate: (id: string, terminationDate: ISODate) =>
       request<Preview>(`/employees/${id}/terminate?dryRun=true`, { method: "POST", body: { terminationDate } }),

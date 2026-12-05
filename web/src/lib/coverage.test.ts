@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CoverageEntry } from "../api/types";
-import { excludedNote, firstName, missingSentence } from "./coverage";
+import { changeSentence, excludedNote, firstName, missingSentence } from "./coverage";
 
 const gap = (policyTypeName: string, reason = `No rule matches and ${policyTypeName} has no default`): CoverageEntry => ({
   employeeId: "E-007",
@@ -23,6 +23,11 @@ describe("onboarding coverage wording", () => {
     expect(missingSentence("Priya Sharma", [])).toBeNull();
     expect(firstName("  ")).toBe("This person");
     expect(firstName("  Ana  María López ")).toBe("Ana");
+  });
+
+  it("says what an attribute change would leave someone without", () => {
+    expect(changeSentence("Emma Schmidt", [gap("Holiday calendar")])).toBe("After this change, Emma will have no Holiday calendar");
+    expect(changeSentence("Emma Schmidt", [])).toBeNull();
   });
 
   it("describes deliberate exclusions with the rule that made them", () => {
