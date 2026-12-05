@@ -8,7 +8,7 @@ Built with TypeScript throughout: a [Hono](https://hono.dev) + SQLite (`better-s
 
 ## Run it
 
-Requires Node 20.19 or newer (`nvm use` picks it up from `.nvmrc`).
+Requires Node 20.19 or newer (`nvm use` picks it up from `.nvmrc`). On an older Node, `npm install` and the `dev`/`start` scripts stop straight away with a message saying so.
 
 ```bash
 npm install     # installs the API and, via postinstall, the UI in web/
