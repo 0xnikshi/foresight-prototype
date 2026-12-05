@@ -141,33 +141,33 @@ describe("Login lockout", () => {
   });
 
   it("unlocks after the lockout period and starts a fresh count", () => {
-    for (let i = 0; i < 5; i++) serviceSignIn(db, "admin", "wrong", at(0));
-    expect(serviceSignIn(db, "admin", "foresight@123", at(4.9))).toMatchObject({ ok: false, reason: "locked" });
+    for (let i = 0; i < 5; i++) serviceSignIn(db, "admin", "wrong", { now: at(0) });
+    expect(serviceSignIn(db, "admin", "foresight@123", { now: at(4.9) })).toMatchObject({ ok: false, reason: "locked" });
     // Just after the lock runs out: a wrong password is a fresh first failure, not an instant re-lock.
-    expect(serviceSignIn(db, "admin", "wrong", at(5.01))).toMatchObject({ ok: false, reason: "invalid", attemptsLeft: 4 });
-    expect(serviceSignIn(db, "admin", "foresight@123", at(5.02))).toMatchObject({ ok: true });
+    expect(serviceSignIn(db, "admin", "wrong", { now: at(5.01) })).toMatchObject({ ok: false, reason: "invalid", attemptsLeft: 4 });
+    expect(serviceSignIn(db, "admin", "foresight@123", { now: at(5.02) })).toMatchObject({ ok: true });
   });
 
   it("reports the remaining lock time", () => {
-    for (let i = 0; i < 5; i++) serviceSignIn(db, "admin", "wrong", at(0));
-    expect(serviceSignIn(db, "admin", "wrong", at(3))).toMatchObject({ reason: "locked", retryAfter: 120, lockedUntil: at(5).toISOString() });
+    for (let i = 0; i < 5; i++) serviceSignIn(db, "admin", "wrong", { now: at(0) });
+    expect(serviceSignIn(db, "admin", "wrong", { now: at(3) })).toMatchObject({ reason: "locked", retryAfter: 120, until: at(5).toISOString() });
   });
 
   it("does not extend the lock when attempts keep coming in", () => {
-    for (let i = 0; i < 5; i++) serviceSignIn(db, "admin", "wrong", at(0));
-    for (let m = 1; m < 5; m++) serviceSignIn(db, "admin", "wrong", at(m));
-    expect(serviceSignIn(db, "admin", "foresight@123", at(5.01))).toMatchObject({ ok: true });
+    for (let i = 0; i < 5; i++) serviceSignIn(db, "admin", "wrong", { now: at(0) });
+    for (let m = 1; m < 5; m++) serviceSignIn(db, "admin", "wrong", { now: at(m) });
+    expect(serviceSignIn(db, "admin", "foresight@123", { now: at(5.01) })).toMatchObject({ ok: true });
   });
 
   it("resets the count after a successful sign-in", () => {
-    for (let i = 0; i < 4; i++) serviceSignIn(db, "admin", "wrong", at(0));
-    expect(serviceSignIn(db, "admin", "foresight@123", at(1))).toMatchObject({ ok: true });
-    expect(serviceSignIn(db, "admin", "wrong", at(2))).toMatchObject({ reason: "invalid", attemptsLeft: 4 });
+    for (let i = 0; i < 4; i++) serviceSignIn(db, "admin", "wrong", { now: at(0) });
+    expect(serviceSignIn(db, "admin", "foresight@123", { now: at(1) })).toMatchObject({ ok: true });
+    expect(serviceSignIn(db, "admin", "wrong", { now: at(2) })).toMatchObject({ reason: "invalid", attemptsLeft: 4 });
   });
 
   it(`forgets failures older than ${FAILURE_WINDOW_MINUTES} minutes`, () => {
-    for (let i = 0; i < 4; i++) serviceSignIn(db, "admin", "wrong", at(0));
-    expect(serviceSignIn(db, "admin", "wrong", at(FAILURE_WINDOW_MINUTES + 1))).toMatchObject({ reason: "invalid", attemptsLeft: 4 });
+    for (let i = 0; i < 4; i++) serviceSignIn(db, "admin", "wrong", { now: at(0) });
+    expect(serviceSignIn(db, "admin", "wrong", { now: at(FAILURE_WINDOW_MINUTES + 1) })).toMatchObject({ reason: "invalid", attemptsLeft: 4 });
   });
 
   it("locks per username: another account is unaffected", async () => {

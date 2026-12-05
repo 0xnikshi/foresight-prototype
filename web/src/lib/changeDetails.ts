@@ -7,7 +7,7 @@
  *   hire             → Name, Start date, Job title, Department, Location, Employment type, Pay type, Manager
  */
 import type { AuditChange, Selector } from "@/api/types";
-import { dayBefore, fmtDate } from "./format";
+import { dayBefore, fmtDate, fmtTime } from "./format";
 import { optionLabel } from "./options";
 import { describeSelector, type SelectorNames } from "./selector";
 
@@ -185,6 +185,17 @@ export function changeDetails(c: AuditChange, n: DetailNames): ChangeDetails {
       const from = typeof c.before === "string" ? fmtDate(c.before) : "—";
       const to = typeof c.after === "string" ? fmtDate(c.after) : fmtDate(when);
       return compare([{ label: "Demo date (today)", before: from, after: to, changed: true }]);
+    }
+
+    case "account": {
+      const until = typeof before?.lockedUntil === "string" ? fmtTime(before.lockedUntil) : null;
+      const failed = Number(before?.failedSignIns ?? 0);
+      return single([
+        { label: "Account", after: c.entity_id, changed: false },
+        { label: "Status", after: "Unlocked: can sign in again straight away", changed: true },
+        ...(until ? [{ label: "Was locked until", after: until, changed: false, hint: "When the lock would have run out on its own." }] : []),
+        ...(failed ? [{ label: "Failed sign-ins cleared", after: String(failed), changed: false }] : []),
+      ]);
     }
 
     default:

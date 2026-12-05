@@ -58,6 +58,8 @@ const about = computed(() => {
     }
     case "clock":
       return x.actor === "nightly-job" ? `Everything that fell due on ${fmtDate(when(x))}` : "The demo date (today)";
+    case "account":
+      return `The sign-in account "${x.entity_id}"`;
     default:
       return "Everyone's assignments";
   }
@@ -89,7 +91,7 @@ const sectionTitle = computed(() => {
   if (x.action === "hired") return "New employee";
   if (x.action === "created") return "Details";
   if (x.action === "deleted") return "What was deleted";
-  if (x.entity_type === "group_membership" || x.action === "terminated") return "Details";
+  if (x.entity_type === "group_membership" || x.entity_type === "account" || x.action === "terminated") return "Details";
   return "What changed";
 });
 const changedCount = computed(() => details.value.rows.filter((r) => r.changed).length);
@@ -140,6 +142,7 @@ const nothingNote = computed(() => {
   const x = c.value;
   if (!x) return "";
   if (x.entity_type === "group") return "A group gives nothing by itself, so nobody's policies changed. Rules that target the group do that.";
+  if (x.entity_type === "account") return "Unlocking an account only lets the person sign in again. Nobody's policies changed.";
   if (isScheduled(x)) return `Nothing has changed yet. It takes effect on ${fmtDate(when(x))}, and the changes will be logged then.`;
   return "This didn't change anyone's policies.";
 });

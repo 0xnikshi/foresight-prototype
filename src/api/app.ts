@@ -10,6 +10,7 @@ import * as auth from "../services/auth.js";
 import * as cmd from "../services/commands.js";
 import { forecast, stats } from "../services/forecast.js";
 import { resolveMany } from "../services/reconciler.js";
+import { clientIp } from "./clientIp.js";
 import { presentDiff } from "./present.js";
 
 const isoDate = z.string().refine(isISODate, "must be a valid YYYY-MM-DD date");
@@ -87,23 +88,23 @@ export function createApp(db: DB) {
 
   /**
    * Sign in with username + password. Returns a Bearer token valid for SESSION_TTL_MINUTES (60).
-   * Wrong credentials: 401 with `attemptsLeft`. After MAX_FAILED_SIGN_INS (5) failures the account is locked
-   * for LOCKOUT_MINUTES (5): 429 with a Retry-After header, even if the password is right.
+   *  - Wrong credentials: 401 with `attemptsLeft`.
+   *  - 5 failures for one username lock that account for 5 minutes: 429 `account_locked`, even with the right password.
+   *  - 20 failures from one client IP (any usernames) block that IP for 15 minutes: 429 `too_many_attempts`.
+   * Both 429s carry a Retry-After header (seconds).
    */
   app.post("/api/auth/login", async (c) => {
     const { username, password } = await body(c, signInSchema);
-    const r = auth.signIn(db, username.trim(), password);
+    const r = auth.signIn(db, username.trim(), password, { ip: clientIp(c) });
     if (r.ok) return c.json(r.session);
-    if (r.reason === "locked") {
+    if (r.reason === "locked" || r.reason === "throttled") {
       c.header("Retry-After", String(r.retryAfter));
       const minutes = Math.ceil(r.retryAfter / 60);
+      const wait = `try again in ${minutes} minute${minutes === 1 ? "" : "s"}`;
       return c.json(
-        {
-          error: `Too many failed sign-ins. This account is locked; try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
-          code: "account_locked",
-          lockedUntil: r.lockedUntil,
-          retryAfter: r.retryAfter,
-        },
+        r.reason === "locked"
+          ? { error: `Too many failed sign-ins. This account is locked; ${wait}.`, code: "account_locked", lockedUntil: r.until, retryAfter: r.retryAfter }
+          : { error: `Too many failed sign-ins from your network; ${wait}.`, code: "too_many_attempts", blockedUntil: r.until, retryAfter: r.retryAfter },
         429,
       );
     }
@@ -356,6 +357,16 @@ export function createApp(db: DB) {
 
   /** Full recompute. Should be a no-op; any changes it reports are drift that event-driven scoping missed. */
   app.post("/api/admin/reconcile", (c) => c.json(result(cmd.reconcileAll(db, actor(c)))));
+
+  /** Accounts and client IPs locked out right now after too many failed sign-ins. */
+  app.get("/api/admin/lockouts", (c) => c.json(auth.listLockouts(db)));
+
+  /**
+   * Unlock an account locked after too many failed sign-ins, so the person can sign in straight away.
+   * Clears the account's failed-sign-in count too. Logged in the audit trail when a lock was lifted.
+   * IP blocks aren't lifted here; they run out on their own.
+   */
+  app.post("/api/admin/users/:username/unlock", (c) => c.json(cmd.unlockAccount(db, c.req.param("username"), actor(c))));
 
   return app;
 }

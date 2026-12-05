@@ -25,7 +25,7 @@ export interface AuditContext {
   me: string;
 }
 
-export type AuditFilter = "" | "employee" | "rule" | "group" | "nightly" | "fastforward" | "mine";
+export type AuditFilter = "" | "employee" | "rule" | "group" | "nightly" | "fastforward" | "account" | "mine";
 
 export const AUDIT_FILTERS: { value: AuditFilter; label: string }[] = [
   { value: "", label: "All changes" },
@@ -34,6 +34,7 @@ export const AUDIT_FILTERS: { value: AuditFilter; label: string }[] = [
   { value: "group", label: "Groups & membership" },
   { value: "nightly", label: "Nightly job" },
   { value: "fastforward", label: "Fast-forward" },
+  { value: "account", label: "Account unlocks" },
   { value: "mine", label: "Made by me" },
 ];
 
@@ -92,6 +93,8 @@ export function auditLanguage(ctx: AuditContext) {
         const [g = "", e = ""] = c.entity_id.split("/");
         return `${ctx.groups[g] ?? g} → ${nameOf(e)}`;
       }
+      case "account":
+        return c.entity_id;
       default:
         return "";
     }
@@ -219,6 +222,8 @@ export function auditLanguage(ctx: AuditContext) {
       }
       case "reconcile":
         return ["Full recompute (drift check)"];
+      case "account":
+        return ["Account ", b(c.entity_id), " unlocked after too many failed sign-ins"];
       default:
         return [`${c.entity_type} ${c.entity_id} ${c.action}`];
     }
@@ -248,6 +253,7 @@ export function auditLanguage(ctx: AuditContext) {
     const ev = events(c);
     if (!ev.length) {
       if (c.entity_type === "group") return ["no effect on policies (a group grants nothing by itself)"];
+      if (c.entity_type === "account") return ["can sign in again"];
       return [when(c) > ctx.clock ? "nothing changes until then" : "no policy changes"];
     }
     const people = [...new Set(ev.map((e) => e.employee_id))];
@@ -314,5 +320,6 @@ export function changeIcon(c: AuditChange): { color: string; icon: string } {
   if (c.entity_type === "rule") return { color: "purple", icon: "rules" };
   if (c.entity_type.startsWith("group")) return { color: "pink", icon: "group" };
   if (c.entity_type === "clock") return { color: "amber", icon: "shift" };
+  if (c.entity_type === "account") return { color: "slate", icon: "lock" };
   return { color: "slate", icon: "audit" };
 }

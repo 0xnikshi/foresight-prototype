@@ -229,7 +229,8 @@ export interface UpcomingEntry {
 
 // ------------------------------------------------------------ Audit
 
-export type EntityType = "employee" | "rule" | "group" | "group_membership" | "clock" | "reconcile";
+/** `account`: an admin unlocked an account locked after too many failed sign-ins (entity_id = username). */
+export type EntityType = "employee" | "rule" | "group" | "group_membership" | "clock" | "reconcile" | "account";
 
 /** One row of change_log: what was written, by whom, and the before/after values. */
 export interface AuditChange {

@@ -24,6 +24,7 @@ function describe(c: AuditChange) {
   if (c.entity_type === "clock") return c.actor === "nightly-job" ? `Nightly job ran for ${fmtDate(c.effective_date ?? "")}` : `Fast-forwarded to ${fmtDate(c.effective_date ?? "")} (nightly job)`;
   if (c.entity_type === "employee") return `${nameOf(c.entity_id)} ${c.action}`;
   if (c.entity_type === "rule") return `Rule ${c.entity_id} ${c.action}`;
+  if (c.entity_type === "account") return `Account ${c.entity_id} unlocked`;
   return `${c.entity_type.replace("_", " ")} ${c.entity_id} ${c.action}`;
 }
 

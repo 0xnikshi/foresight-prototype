@@ -147,12 +147,15 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS sessions_by_expiry ON sessions(expires_at);
 
--- Failed sign-ins per username (lower-cased), for lockout. Unknown usernames are tracked too, so a lockout
--- doesn't reveal which accounts exist. The row is deleted on a successful sign-in.
+-- Failed sign-ins, counted per username (lower-cased) and per client IP, for lockout and throttling.
+-- Unknown usernames are tracked too, so a lockout doesn't reveal which accounts exist. A username's row is
+-- deleted on a successful sign-in or by an admin unlock; an IP's row is only cleared by time.
 CREATE TABLE IF NOT EXISTS login_failures (
-  username       TEXT PRIMARY KEY,
+  scope          TEXT NOT NULL CHECK (scope IN ('user','ip')),
+  key            TEXT NOT NULL,
   failures       INTEGER NOT NULL,
   last_failed_at TEXT NOT NULL,
-  locked_until   TEXT
+  locked_until   TEXT,
+  PRIMARY KEY (scope, key)
 );
 `;

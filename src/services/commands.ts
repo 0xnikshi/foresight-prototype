@@ -14,6 +14,7 @@ import { nowISO } from "../db/wallclock.js";
 import { diffAssignments, type AssignmentDiff } from "../domain/diff.js";
 import { evaluate, inputsOf } from "../domain/selector.js";
 import type { AttrValue, ISODate, Rule, Selector } from "../domain/types.js";
+import { unlockUser } from "./auth.js";
 import { reconcile, resolveFlat, type Scope } from "./reconciler.js";
 
 export class CommandError extends Error {
@@ -36,7 +37,7 @@ export interface CommandResult {
 
 interface LogEntry {
   actor: string;
-  entityType: "employee" | "rule" | "group" | "group_membership" | "clock" | "reconcile";
+  entityType: "employee" | "rule" | "group" | "group_membership" | "clock" | "reconcile" | "account";
   entityId: string;
   action: string;
   effectiveDate?: ISODate | null;
@@ -452,3 +453,35 @@ export function previewTermination(db: DB, id: string, date: ISODate, actor: str
     applyTermination(db, id, date, actor);
   });
 }
+
+// ------------------------------------------------------------------ Accounts
+
+export interface UnlockOutcome {
+  username: string;
+  /** False if the account wasn't locked (any failed sign-ins on record are still cleared). */
+  wasLocked: boolean;
+  /** When the lock would have run out on its own. */
+  lockedUntil: string | null;
+  /** The audit entry, written only when a lock was actually lifted. */
+  changeId: number | null;
+}
+
+/** Admin unlock after too many failed sign-ins. Logged as an "account unlocked" change; touches no assignments. */
+export function unlockAccount(db: DB, username: string, actor: string): UnlockOutcome {
+  return db.transaction(() => {
+    const r = unlockUser(db, username);
+    if (!r.found) throw new CommandError(`No account or lockout for "${username}"`, 404);
+    const changeId = r.wasLocked
+      ? logChange(db, {
+          actor,
+          entityType: "account",
+          entityId: r.username,
+          action: "unlocked",
+          before: { locked: true, lockedUntil: r.lockedUntil, failedSignIns: r.failures },
+          after: { locked: false, lockedUntil: null, failedSignIns: 0 },
+        })
+      : null;
+    return { username: r.username, wasLocked: r.wasLocked, lockedUntil: r.lockedUntil, changeId };
+  })();
+}
+

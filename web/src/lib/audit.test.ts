@@ -124,3 +124,30 @@ describe("audit search", () => {
     expect(lang.search("carla rotation", "")).toEqual([]);
   });
 });
+
+describe("account unlocks", () => {
+  const unlock = change({
+    id: 7,
+    entity_type: "account",
+    entity_id: "priya",
+    action: "unlocked",
+    actor: "admin@foresight.com",
+    effective_date: null,
+    before: { locked: true, lockedUntil: "2026-12-05T10:35:00.000Z", failedSignIns: 5 },
+    after: { locked: false, lockedUntil: null, failedSignIns: 0 },
+  });
+  const lang = auditLanguage(ctx([unlock]));
+
+  it("reads as a sentence, made by you, with no policy effect", () => {
+    expect(plainText(lang.sentence(unlock))).toBe("Account priya unlocked after too many failed sign-ins");
+    expect(plainText(lang.effect(unlock))).toBe("can sign in again");
+    expect(lang.actorName(unlock.actor)).toBe("you");
+  });
+
+  it("has its own filter and is searchable by username", () => {
+    expect(lang.search("", "account").map((c) => c.id)).toEqual([7]);
+    expect(lang.search("", "employee")).toEqual([]);
+    expect(lang.search("priya unlocked", "").map((c) => c.id)).toEqual([7]);
+  });
+});
+

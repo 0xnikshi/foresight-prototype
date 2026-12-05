@@ -127,3 +127,25 @@ describe("rule conditions in English", () => {
     expect(rows.map((r) => [r.label, r.after])).toEqual([["Why", "Ben Okafor's 5-year anniversary"]]);
   });
 });
+
+describe("account unlock details", () => {
+  it("shows the account, that it can sign in again, and what was cleared", () => {
+    const c = change({
+      entity_type: "account",
+      entity_id: "priya",
+      action: "unlocked",
+      effective_date: null,
+      before: { locked: true, lockedUntil: "2026-12-05T10:35:00.000Z", failedSignIns: 5 },
+      after: { locked: false, lockedUntil: null, failedSignIns: 0 },
+    });
+    const d = changeDetails(c, names);
+    expect(d.mode).toBe("single");
+    expect(d.rows.map((r) => [r.label, r.after])).toEqual([
+      ["Account", "priya"],
+      ["Status", "Unlocked: can sign in again straight away"],
+      ["Was locked until", expect.stringMatching(/Dec 5, 2026/)],
+      ["Failed sign-ins cleared", "5"],
+    ]);
+  });
+});
+

@@ -67,23 +67,48 @@ export function ensureUser(db: DB, u: Omit<AuthUser, "id"> & { id?: string; pass
 
 const USER_COLUMNS = `u.id, u.username, u.name, u.email, u.role`;
 
-// ------------------------------------------------------------ sessions
-
-// ------------------------------------------------------------ lockout
+// ------------------------------------------------------------ lockout and throttling
+//
+// Two counters of failed sign-ins, kept in login_failures:
+//  - per username: MAX_FAILED_SIGN_INS (5) failures lock that account for LOCKOUT_MINUTES (5). Protects one
+//    account from password guessing. A successful sign-in or an admin unlock clears it.
+//  - per client IP: MAX_FAILED_SIGN_INS_PER_IP (20) failures, across any usernames, block that IP for
+//    IP_BLOCK_MINUTES (15). Stops one client spraying many accounts, which also caps how many accounts a single
+//    client can lock. Only time clears it: a successful sign-in doesn't, or an attacker with one valid
+//    account could keep resetting it.
+// Both forget failures older than FAILURE_WINDOW_MINUTES (15) since the last one.
 
 /** Failed sign-ins allowed within the window before the account is locked. */
 export const MAX_FAILED_SIGN_INS = Number(process.env.MAX_FAILED_SIGN_INS ?? 5);
 /** How long a locked account stays locked. */
 export const LOCKOUT_MINUTES = Number(process.env.LOCKOUT_MINUTES ?? 5);
+/** Failed sign-ins allowed from one client IP (any usernames) within the window before the IP is blocked. */
+export const MAX_FAILED_SIGN_INS_PER_IP = Number(process.env.MAX_FAILED_SIGN_INS_PER_IP ?? 20);
+/** How long a blocked IP stays blocked. */
+export const IP_BLOCK_MINUTES = Number(process.env.IP_BLOCK_MINUTES ?? 15);
 /** Failures older than this are forgotten, so a typo now and then never adds up to a lockout. */
 export const FAILURE_WINDOW_MINUTES = 15;
+
+type Scope = "user" | "ip";
+const LIMITS: Record<Scope, { max: number; minutes: number }> = {
+  user: { max: MAX_FAILED_SIGN_INS, minutes: LOCKOUT_MINUTES },
+  ip: { max: MAX_FAILED_SIGN_INS_PER_IP, minutes: IP_BLOCK_MINUTES },
+};
 
 export type SignInResult =
   | { ok: true; session: Session }
   /** Wrong username or password (deliberately the same answer for both). */
   | { ok: false; reason: "invalid"; attemptsLeft: number }
-  /** Too many failures: refused without checking the password until `lockedUntil`. */
-  | { ok: false; reason: "locked"; lockedUntil: string; retryAfter: number };
+  /** This account had too many failures: refused without checking the password until `until`. */
+  | { ok: false; reason: "locked"; until: string; retryAfter: number }
+  /** This client IP had too many failures: refused without checking anything until `until`. */
+  | { ok: false; reason: "throttled"; until: string; retryAfter: number };
+
+export interface SignInOptions {
+  /** The client's IP. Without one (e.g. unknown connection), only the per-username lockout applies. */
+  ip?: string;
+  now?: Date;
+}
 
 interface FailureRow {
   failures: number;
@@ -92,54 +117,97 @@ interface FailureRow {
 }
 
 const minutesAfter = (d: Date, minutes: number) => new Date(d.getTime() + minutes * 60_000);
-const locked = (until: string, now: Date): SignInResult => ({
-  ok: false,
-  reason: "locked",
-  lockedUntil: until,
-  retryAfter: Math.max(1, Math.ceil((Date.parse(until) - now.getTime()) / 1000)),
-});
+const secondsUntil = (until: string, now: Date) => Math.max(1, Math.ceil((Date.parse(until) - now.getTime()) / 1000));
 
-/** Record a failed sign-in; the one that reaches the limit locks the account. */
-function recordFailure(db: DB, key: string, previous: number, now: Date): SignInResult {
-  const failures = previous + 1;
-  const lockedUntil = failures >= MAX_FAILED_SIGN_INS ? minutesAfter(now, LOCKOUT_MINUTES).toISOString() : null;
+const getFailures = (db: DB, scope: Scope, key: string) =>
+  db.prepare(`SELECT failures, last_failed_at, locked_until FROM login_failures WHERE scope = ? AND key = ?`).get(scope, key) as FailureRow | undefined;
+
+/** The active lock's end, if this key is locked right now. */
+const lockedUntil = (row: FailureRow | undefined, now: Date) => (row?.locked_until && row.locked_until > now.toISOString() ? row.locked_until : null);
+
+/** Count one failure; the one that reaches the limit locks the key. A lock that has run out starts a fresh count. */
+function recordFailure(db: DB, scope: Scope, key: string, now: Date): { left: number; lockedUntil: string | null } {
+  const prior = getFailures(db, scope, key);
+  const failures = (prior && !prior.locked_until ? prior.failures : 0) + 1;
+  const { max, minutes } = LIMITS[scope];
+  const until = failures >= max ? minutesAfter(now, minutes).toISOString() : null;
   db.prepare(
-    `INSERT INTO login_failures (username, failures, last_failed_at, locked_until) VALUES (?, ?, ?, ?)
-     ON CONFLICT(username) DO UPDATE SET failures = excluded.failures, last_failed_at = excluded.last_failed_at, locked_until = excluded.locked_until`,
-  ).run(key, failures, now.toISOString(), lockedUntil);
-  return lockedUntil ? locked(lockedUntil, now) : { ok: false, reason: "invalid", attemptsLeft: MAX_FAILED_SIGN_INS - failures };
+    `INSERT INTO login_failures (scope, key, failures, last_failed_at, locked_until) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(scope, key) DO UPDATE SET failures = excluded.failures, last_failed_at = excluded.last_failed_at, locked_until = excluded.locked_until`,
+  ).run(scope, key, failures, now.toISOString(), until);
+  return { left: Math.max(0, max - failures), lockedUntil: until };
 }
-
-// ------------------------------------------------------------ sessions
 
 /**
  * Check credentials and start a session.
- * After MAX_FAILED_SIGN_INS failures within FAILURE_WINDOW_MINUTES, the username is locked for LOCKOUT_MINUTES:
- * every attempt is refused, even with the right password, and the password isn't checked at all, so a
- * locked account can't be used to keep guessing. Unknown usernames are counted and locked the same way.
+ * Order matters: a blocked IP is refused before anything else (it doesn't even count against the username),
+ * then a locked username is refused without checking the password, so neither can be used to keep guessing.
  */
-export function signIn(db: DB, username: string, password: string, now = new Date()): SignInResult {
+export function signIn(db: DB, username: string, password: string, { ip, now = new Date() }: SignInOptions = {}): SignInResult {
   const key = username.toLowerCase();
   const nowIso = now.toISOString();
-  const windowStart = minutesAfter(now, -FAILURE_WINDOW_MINUTES).toISOString();
-  // Housekeeping: forget stale failures (keeps the table small when someone tries many random usernames).
-  db.prepare(`DELETE FROM login_failures WHERE last_failed_at < ? AND (locked_until IS NULL OR locked_until <= ?)`).run(windowStart, nowIso);
+  // Housekeeping: forget stale failures (keeps the table small when someone tries many random usernames or IPs).
+  db.prepare(`DELETE FROM login_failures WHERE last_failed_at < ? AND (locked_until IS NULL OR locked_until <= ?)`).run(
+    minutesAfter(now, -FAILURE_WINDOW_MINUTES).toISOString(),
+    nowIso,
+  );
 
-  const prior = db.prepare(`SELECT failures, last_failed_at, locked_until FROM login_failures WHERE username = ?`).get(key) as FailureRow | undefined;
-  if (prior?.locked_until && prior.locked_until > nowIso) return locked(prior.locked_until, now);
-  // A lock that has run out starts a fresh count.
-  const previous = prior && !prior.locked_until ? prior.failures : 0;
+  const ipBlock = ip ? lockedUntil(getFailures(db, "ip", ip), now) : null;
+  if (ipBlock) return { ok: false, reason: "throttled", until: ipBlock, retryAfter: secondsUntil(ipBlock, now) };
+  const userLock = lockedUntil(getFailures(db, "user", key), now);
+  if (userLock) return { ok: false, reason: "locked", until: userLock, retryAfter: secondsUntil(userLock, now) };
 
   const row = db.prepare(`SELECT ${USER_COLUMNS}, u.password_hash FROM users u WHERE u.username = ?`).get(username) as
     | (AuthUser & { password_hash: string })
     | undefined;
   // Hash even for unknown users, so response time doesn't reveal which usernames exist.
   const ok = row ? verifyPassword(password, row.password_hash) : (verifyPassword(password, hashPassword("timing-pad")), false);
-  if (!row || !ok) return recordFailure(db, key, previous, now);
 
-  db.prepare(`DELETE FROM login_failures WHERE username = ?`).run(key);
+  if (!row || !ok) {
+    const user = recordFailure(db, "user", key, now);
+    const byIp = ip ? recordFailure(db, "ip", ip, now) : null;
+    if (user.lockedUntil) return { ok: false, reason: "locked", until: user.lockedUntil, retryAfter: secondsUntil(user.lockedUntil, now) };
+    if (byIp?.lockedUntil) return { ok: false, reason: "throttled", until: byIp.lockedUntil, retryAfter: secondsUntil(byIp.lockedUntil, now) };
+    return { ok: false, reason: "invalid", attemptsLeft: Math.min(user.left, byIp?.left ?? Infinity) };
+  }
+
+  db.prepare(`DELETE FROM login_failures WHERE scope = 'user' AND key = ?`).run(key);
   return { ok: true, session: startSession(db, row, now) };
 }
+
+export interface Lockout {
+  scope: Scope;
+  /** The username (lower-cased) or IP. */
+  key: string;
+  failures: number;
+  lockedUntil: string;
+}
+
+/** Accounts and IPs that are locked right now. */
+export function listLockouts(db: DB, now = new Date()): Lockout[] {
+  return db
+    .prepare(`SELECT scope, key, failures, locked_until AS lockedUntil FROM login_failures WHERE locked_until > ? ORDER BY scope DESC, locked_until`)
+    .all(now.toISOString()) as Lockout[];
+}
+
+export type UnlockResult = { found: false } | { found: true; username: string; wasLocked: boolean; lockedUntil: string | null; failures: number };
+
+/**
+ * Admin unlock: clear a username's failed sign-ins and any lock, so they can sign in straight away.
+ * Works for unknown usernames that were locked too (found = false only when there's no such user and nothing to clear).
+ * IP blocks aren't cleared here; they run out on their own.
+ */
+export function unlockUser(db: DB, username: string, now = new Date()): UnlockResult {
+  const key = username.toLowerCase();
+  const user = db.prepare(`SELECT username FROM users WHERE lower(username) = ?`).get(key) as { username: string } | undefined;
+  const row = getFailures(db, "user", key);
+  if (!user && !row) return { found: false };
+  db.prepare(`DELETE FROM login_failures WHERE scope = 'user' AND key = ?`).run(key);
+  const until = lockedUntil(row, now);
+  return { found: true, username: user?.username ?? key, wasLocked: until !== null, lockedUntil: until, failures: row?.failures ?? 0 };
+}
+
+// ------------------------------------------------------------ sessions
 
 function startSession(db: DB, row: AuthUser & { password_hash: string }, now: Date): Session {
   db.prepare(`DELETE FROM sessions WHERE expires_at <= ?`).run(now.toISOString());

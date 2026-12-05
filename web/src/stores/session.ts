@@ -65,6 +65,8 @@ export function endSession(reason: EndReason) {
   session.value = null;
 }
 
+const API_DOWN = "Can't reach the API. Is the backend running? Start it with npm run dev:api (Node 20.19+).";
+
 /** Sign in. Resolves to an error message to show, or null on success. */
 export async function signIn(username: string, password: string): Promise<string | null> {
   let res: Response;
@@ -75,9 +77,12 @@ export async function signIn(username: string, password: string): Promise<string
       body: JSON.stringify({ username, password }),
     });
   } catch {
-    return "Can't reach the API. Is the backend running on port 5000?";
+    return API_DOWN;
   }
-  const body = (await res.json().catch(() => ({}))) as Partial<StoredSession> & { error?: string; attemptsLeft?: number };
+  const body = (await res.json().catch(() => null)) as (Partial<StoredSession> & { error?: string; attemptsLeft?: number }) | null;
+  // Not a JSON reply from our API: the backend isn't running. In dev the proxy then reaches whatever else holds
+  // port 5000 (on macOS, AirPlay answers 403 with an empty body) or fails with a 5xx.
+  if (!body) return API_DOWN;
   if (!res.ok || !body.token || !body.expiresAt || !body.user) {
     // 429: locked after too many failures; the server's message says for how long.
     if (res.status === 429) return body.error ?? "Too many failed sign-ins. Try again in a few minutes.";
