@@ -13,7 +13,8 @@
  * The clock is pinned (default 2026-12-05) so the demo is reproducible. Upcoming:
  *  - 2026-12-20  Carla (E-003) reaches 2 years and moves to Tenured PTO.
  *  - 2027-01-01  The gym-stipend rule (R-035) takes effect for full-time staff.
- *  - 2027-01-15  Hector (E-006) relocates CA -> TX (entered by HR on 2026-11-20).
+ *  - 2027-01-15  Hector (E-006) relocates CA -> TX (entered by HR on 2026-11-20). He moves to
+ *                the Austin clock-in kiosk that opened for Texas warehouse staff the same day.
  */
 import { addGroupMember, createRule, hireEmployee, removeGroupMember, setClock, updateEmployee, updateRule, type RuleInput } from "../services/commands.js";
 import { forecast } from "../services/forecast.js";
@@ -33,10 +34,13 @@ const NIGHTLY = "nightly-job";
 type PT = [id: string, name: string, cardinality: "single" | "multi", defaultPolicyId: string | null];
 const POLICY_TYPES: PT[] = [
   ["pay_schedule", "Pay schedule", "single", "pay.biweekly"],
+  ["work_schedule", "Work schedule", "single", "ws.standard"],
   ["timeoff.vacation", "Vacation policy", "single", "pto.standard"],
   ["timeoff.sick", "Sick leave policy", "single", "sick.standard"],
+  ["timeoff.parental", "Parental leave policy", "single", null],
   ["holiday_calendar", "Holiday calendar", "single", null],
   ["shift_policy", "Shift & overtime policy", "single", null],
+  ["clock_in", "Clock-in locations", "multi", null],
   ["retirement", "Retirement plan", "single", null],
   ["benefits", "Benefits & stipends", "multi", null],
   ["app_access", "Application access", "multi", null],
@@ -48,6 +52,9 @@ const POLICIES: [id: string, type: string, name: string][] = [
   ["pay.semimonthly", "pay_schedule", "Semi-monthly"],
   ["pay.monthly", "pay_schedule", "Monthly"],
   ["pay.weekly", "pay_schedule", "Weekly"],
+  ["ws.standard", "work_schedule", "Standard week (Mon–Fri, 9:00–17:00)"],
+  ["ws.part_time", "work_schedule", "Part-time mornings (Mon–Fri, 8:00–12:00)"],
+  ["ws.warehouse", "work_schedule", "Warehouse 4×10 (Mon–Thu, 7:00–17:30)"],
   ["pto.standard", "timeoff.vacation", "Standard PTO (15 days)"],
   ["pto.tenured", "timeoff.vacation", "Tenured PTO (20 days)"],
   ["pto.unlimited", "timeoff.vacation", "Executive Unlimited PTO"],
@@ -55,11 +62,17 @@ const POLICIES: [id: string, type: string, name: string][] = [
   ["pto.none", "timeoff.vacation", "No paid vacation"],
   ["sick.standard", "timeoff.sick", "Standard Sick Leave (5 days)"],
   ["sick.ca", "timeoff.sick", "California Paid Sick Leave (40 hours)"],
+  ["pl.us_paid", "timeoff.parental", "Paid Parental Leave (12 weeks, US)"],
+  ["pl.uk_statutory", "timeoff.parental", "UK Statutory Maternity & Paternity Leave"],
+  ["pl.de", "timeoff.parental", "German Maternity Protection & Parental Leave (Mutterschutz / Elternzeit)"],
   ["hol.us", "holiday_calendar", "US Holidays"],
   ["hol.uk", "holiday_calendar", "UK Bank Holidays"],
   ["hol.de", "holiday_calendar", "German Public Holidays"],
   ["shift.us_hourly", "shift_policy", "US Hourly (weekly OT after 40h)"],
   ["shift.ca_hourly", "shift_policy", "California Hourly (daily OT after 8h)"],
+  ["cl.mobile", "clock_in", "Mobile app, within 150 m of a work site"],
+  ["cl.oakland", "clock_in", "Oakland warehouse kiosk"],
+  ["cl.austin", "clock_in", "Austin warehouse kiosk"],
   ["ret.401k_standard", "retirement", "401(k), 4% match"],
   ["ret.401k_enhanced", "retirement", "401(k), 6% match"],
   ["ret.uk_pension", "retirement", "UK Workplace Pension"],
@@ -150,12 +163,16 @@ const HISTORY: Event[] = [
     ["R-031", "Employees complete harassment prevention", "trn.harassment", 10, attr("employmentType", "neq", "contractor")],
   ) },
 
-  // 2021: UK expansion.
+  // 2021: parental leave, UK expansion.
+  { on: "2021-01-04", by: PEOPLE_OPS, what: "Paid parental leave for US employees after one year", run: rules(
+    ["R-037", "US W-2 employees with 1+ year get paid parental leave", "pl.us_paid", 10, all(attr("country", "eq", "US"), attr("employmentType", "in", ["full_time", "part_time"]), attr("tenureYears", "gte", 1))],
+  ) },
   { on: "2021-04-01", by: PEOPLE_OPS, what: "International and sales policies", run: rules(
     ["R-002", "International employees are paid monthly", "pay.monthly", 10, attr("country", "in", ["GB", "DE"])],
     ["R-007", "European employees get statutory PTO", "pto.eu", 25, attr("country", "in", ["GB", "DE"])],
     ["R-011", "UK holiday calendar", "hol.uk", 10, attr("country", "eq", "GB")],
     ["R-017", "UK employees get the workplace pension", "ret.uk_pension", 10, attr("country", "eq", "GB")],
+    ["R-038", "UK employees get statutory maternity & paternity leave", "pl.uk_statutory", 10, attr("country", "eq", "GB")],
     ["R-026", "Sales gets Salesforce", "app.salesforce", 10, attr("department", "eq", "Sales")],
   ) },
   { on: "2021-04-01", by: PEOPLE_OPS, what: "Emma joins Sales in London", run: hire("E-005", "Emma Schmidt", emp("Sales", "Account Executive", "GB", null, "full_time", "salaried", "E-001")) },
@@ -166,6 +183,7 @@ const HISTORY: Event[] = [
     ["R-008", "Contractors have no paid vacation", "pto.none", 40, attr("employmentType", "eq", "contractor")],
     ["R-023", "Contractors do not get Google Workspace", "app.google", 10, attr("employmentType", "eq", "contractor"), { effect: "exclude" }],
     ["R-004", "Dev is always paid weekly (contract terms)", "pay.weekly", 100, { employees: ["E-004"] }, { tier: "override" }],
+    ["R-040", "Contractors set their own hours", "ws.standard", 10, attr("employmentType", "eq", "contractor"), { effect: "exclude" }],
   ) },
   { on: "2022-01-10", by: PEOPLE_OPS, what: "Dev joins as a contract platform engineer", run: hire("E-004", "Dev Patel", emp("Engineering", "Platform Engineer (Contract)", "US", "CA", "contractor", "hourly", "E-002")) },
   { on: "2022-01-10", by: PEOPLE_OPS, what: "Ben becomes Engineering Manager", run: change("E-002", { title: "Engineering Manager" }) },
@@ -189,15 +207,20 @@ const HISTORY: Event[] = [
   { on: "2023-03-01", by: PEOPLE_OPS, what: "Dev joins on-call", run: join("oncall", "E-004") },
   { on: "2023-06-01", by: PEOPLE_OPS, what: "Ben promoted to VP Engineering", run: change("E-002", { title: "VP Engineering" }) },
   { on: "2023-06-01", by: PEOPLE_OPS, what: "Ben leaves on-call", run: leave("oncall", "E-002") },
-  { on: "2023-09-01", by: PEOPLE_OPS, what: "German holiday calendar", run: rules(
+  { on: "2023-09-01", by: PEOPLE_OPS, what: "German holiday calendar and parental leave", run: rules(
     ["R-012", "German holiday calendar", "hol.de", 10, attr("country", "eq", "DE")],
+    ["R-039", "German employees get maternity protection & parental leave", "pl.de", 10, attr("country", "eq", "DE")],
   ) },
   { on: "2023-09-01", by: PEOPLE_OPS, what: "Emma relocates from London to Berlin", run: change("E-005", { country: "DE" }) },
-  { on: "2023-09-18", by: PEOPLE_OPS, what: "Hourly and operations policies", run: rules(
+  { on: "2023-09-18", by: PEOPLE_OPS, what: "Hourly and operations policies (overtime, schedules, clock-in)", run: rules(
     ["R-013", "Hourly US W-2 employees use shift tracking", "shift.us_hourly", 10, all(attr("payType", "eq", "hourly"), attr("country", "eq", "US"), attr("employmentType", "neq", "contractor"))],
     ["R-014", "Hourly California employees get daily overtime", "shift.ca_hourly", 20, all(attr("payType", "eq", "hourly"), attr("state", "eq", "CA"), attr("employmentType", "neq", "contractor"))],
     ["R-029", "Operations gets NetSuite", "app.netsuite", 10, attr("department", "eq", "Operations")],
     ["R-034", "Hourly California employees acknowledge meal breaks", "trn.ca_meal", 10, all(attr("state", "eq", "CA"), attr("payType", "eq", "hourly"))],
+    ["R-041", "Part-time employees work mornings", "ws.part_time", 10, attr("employmentType", "eq", "part_time")],
+    ["R-042", "Full-time warehouse staff work 4×10 shifts", "ws.warehouse", 20, all(attr("department", "eq", "Operations"), attr("payType", "eq", "hourly"), attr("employmentType", "eq", "full_time"))],
+    ["R-043", "Hourly US W-2 employees can clock in from the mobile app on site", "cl.mobile", 10, all(attr("payType", "eq", "hourly"), attr("country", "eq", "US"), attr("employmentType", "neq", "contractor"))],
+    ["R-044", "California warehouse staff clock in at the Oakland kiosk", "cl.oakland", 10, all(attr("department", "eq", "Operations"), attr("payType", "eq", "hourly"), attr("state", "eq", "CA"))],
   ) },
   { on: "2023-09-18", by: PEOPLE_OPS, what: "Hector joins the warehouse part-time", run: hire("E-006", "Hector Ruiz", emp("Operations", "Warehouse Associate", "US", "CA", "part_time", "hourly", "E-001")) },
 
@@ -215,6 +238,9 @@ const HISTORY: Event[] = [
   // 2026: a future rule and a future relocation, both entered ahead of time.
   { on: "2026-06-01", by: PEOPLE_OPS, what: "Gym stipend announced for 2027", run: rules(
     ["R-035", "Full-time employees get a gym stipend from 2027", "ben.gym", 10, attr("employmentType", "eq", "full_time"), { effectiveFrom: "2027-01-01" }],
+  ) },
+  { on: "2026-11-20", by: PEOPLE_OPS, what: "Austin warehouse kiosk for Texas staff", run: rules(
+    ["R-045", "Texas warehouse staff clock in at the Austin kiosk", "cl.austin", 10, all(attr("department", "eq", "Operations"), attr("payType", "eq", "hourly"), attr("state", "eq", "TX"))],
   ) },
   { on: "2026-11-20", by: PEOPLE_OPS, what: "Hector's move to Texas scheduled for 2027-01-15", run: change("E-006", { state: "TX" }, "2027-01-15") },
 ];

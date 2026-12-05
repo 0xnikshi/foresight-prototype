@@ -7,10 +7,13 @@ const props = defineProps<{ typeId?: string; color?: string; icon?: string; smal
 
 const STYLE: Record<string, [string, string]> = {
   pay_schedule: ["amber", "pay"],
+  work_schedule: ["blue", "schedule"],
   "timeoff.vacation": ["green", "vacation"],
   "timeoff.sick": ["red", "sick"],
+  "timeoff.parental": ["purple", "parental"],
   holiday_calendar: ["pink", "holiday"],
   shift_policy: ["teal", "shift"],
+  clock_in: ["teal", "location"],
   retirement: ["purple", "retirement"],
   benefits: ["pink", "benefits"],
   app_access: ["blue", "apps"],

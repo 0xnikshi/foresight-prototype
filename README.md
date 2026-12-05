@@ -2,7 +2,7 @@
 
 **Author:** Nikhil Shinde · **Demo video:** _<link>_ · **Development recording:** _<link>_
 
-A prototype that decides which policies (pay schedule, PTO, benefits, app access, trainings, …) apply to which employees on any date. It explains every decision and stays correct as people, rules and time change.
+A prototype that decides which policies (pay and work schedules, PTO, sick and parental leave, overtime and clock-in locations, benefits, app access, trainings, …) apply to which employees on any date. It explains every decision and stays correct as people, rules and time change.
 
 Built with TypeScript throughout: a [Hono](https://hono.dev) + SQLite (`better-sqlite3`) + Zod API, and a [Vue 3](https://vuejs.org) + Vite admin UI. Tests use Vitest.
 
@@ -26,10 +26,10 @@ Sign in with **`admin` / `foresight@123`**. The API checks the password and issu
 
 > **macOS note:** the AirPlay Receiver listens on port 5000, and `localhost:5000` can resolve to it (you'd get a 403). The API therefore binds `127.0.0.1:5000` explicitly and the UI proxies to that address. Use `127.0.0.1`, not `localhost`, when calling the API directly, or set `PORT` (and `API_URL` for the UI) to move it.
 
-Each API start seeds a fresh in-memory sample company: **6 employees with seven years of history** (9 policy types, 36 rules), with the system date pinned to **2026-12-05** so the demo is reproducible. The seed doesn't insert rows directly. It *replays* the company's life from its founding on 2019-03-01 through the real commands, running the nightly job on every date where something changed on its own, and stamps the audit trail with the historical dates. Set `DB_PATH=foresight.db` to persist data and `CLOCK=YYYY-MM-DD` to change the start date.
+Each API start seeds a fresh in-memory sample company: **6 employees with seven years of history** (12 policy types, 45 rules), with the system date pinned to **2026-12-05** so the demo is reproducible. The seed doesn't insert rows directly. It *replays* the company's life from its founding on 2019-03-01 through the real commands, running the nightly job on every date where something changed on its own, and stamps the audit trail with the historical dates. Set `DB_PATH=foresight.db` to persist data and `CLOCK=YYYY-MM-DD` to change the start date.
 
 ```bash
-npm test          # 67 API tests (drift fuzz test, forecast check, seeded history, auth, lockout, per-IP throttling, unlock) + 19 UI tests (audit wording, readable change details)
+npm test          # 73 API tests (drift fuzz test, forecast check, seeded history, schedules/parental/clock-in, auth, lockout, per-IP throttling, unlock) + 19 UI tests (audit wording, readable change details)
 npm run typecheck # tsc for the API, vue-tsc for the UI
 npm run build     # production build of the UI into web/dist
 ```
@@ -40,12 +40,12 @@ npm run build     # production build of the UI into web/dist
 |---|---|---|
 | **Ava Chen** (E-001), CEO, CA | Founded the company in 2019. Became a manager when Ben joined. Enhanced 401(k) at 5 years (2024). | Executive unlimited PTO outranks Tenured PTO |
 | **Ben Okafor** (E-002), VP Eng | First engineer (2020, NY). Became a manager when Dev joined, moved to CA (2022), got Tenured PTO from a rule edit (2023), promoted to VP. | Many attribute versions; on-call joined and left |
-| **Carla Diaz** (E-003), Eng, NY | Joined as a contractor (Dec 2024), converted to full-time (Jul 2025). | NY commuter benefit; 2-year anniversary on Dec 20 |
-| **Dev Patel** (E-004), Eng contractor, CA | Contractor since 2022 on weekly pay by contract. Security champion since 2025. | Manual override, contractor exclusion, AWS granted by two rules |
-| **Emma Schmidt** (E-005), Sales | Hired in London (2021), moved to Berlin (2023), promoted (2024). | International rules (DE holidays, EU PTO) |
-| **Hector Ruiz** (E-006), Ops, CA, hourly | Part-time (2023), full-time (2024), Tenured PTO at 2 years (2025). | CA daily overtime; move to TX scheduled for Jan 15 |
+| **Carla Diaz** (E-003), Eng, NY | Joined as a contractor (Dec 2024), converted to full-time (Jul 2025), parental leave at 1 year (Dec 2025). | NY commuter benefit; 2-year anniversary on Dec 20 |
+| **Dev Patel** (E-004), Eng contractor, CA | Contractor since 2022 on weekly pay by contract. Security champion since 2025. | Manual override, contractor exclusions (no Google, no work schedule), AWS granted by two rules |
+| **Emma Schmidt** (E-005), Sales | Hired in London (2021), moved to Berlin (2023), promoted (2024). | International rules (DE holidays, EU PTO); UK parental leave swapped for German |
+| **Hector Ruiz** (E-006), Ops, CA, hourly | Part-time mornings (2023), full-time 4×10 warehouse schedule (2024), Tenured PTO at 2 years (2025). | CA daily overtime; clocks in by mobile app or the Oakland kiosk; move to TX scheduled for Jan 15 |
 
-Rules arrive in waves as the company grows. R-005 (Tenured PTO) was edited from 3 to 2 years on 2023-03-01, and R-036 (home-office stipend) ran from April 2020 to April 2022.
+Rules arrive in waves as the company grows. R-005 (Tenured PTO) was edited from 3 to 2 years on 2023-03-01, R-036 (home-office stipend) ran from April 2020 to April 2022, and R-037 grants US parental leave on each employee's first anniversary.
 
 ### Things to try in the sample data
 
@@ -53,10 +53,10 @@ Rules arrive in waves as the company grows. R-005 (Tenured PTO) was edited from 
 |---|---|
 | Why does Hector get the CA shift policy rather than the US one? | People → Hector → Shift & overtime → "1 rule matched but did not apply" |
 | Tenure threshold | Dashboard → Upcoming changes → **Fast-forward to Dec 20, 2026**. Carla reaches 2 years and moves to Tenured PTO. |
-| Future-dated relocation | Keep fast-forwarding to Jan 15, 2027. Hector's CA→TX move (entered by HR on Nov 20) swaps CA daily overtime for US weekly overtime and drops CA sick leave and CA trainings. |
+| Future-dated relocation | Keep fast-forwarding to Jan 15, 2027. Hector's CA→TX move (entered by HR on Nov 20) swaps CA daily overtime for US weekly overtime, moves his clock-in kiosk from Oakland to Austin, and drops CA sick leave and CA trainings. |
 | Manual override | Dev (contractor) matches "contractors paid monthly", but a manual override pays him weekly. |
 | History | People → Carla → **Policies as of** `2025-03-01` (contractor: no PTO, no Google) vs today. Audit log goes back to 2019: Ben's Tenured PTO was caused by rule R-005 v2, and the nightly job removed the home-office stipend on 2022-04-01. |
-| Exclusion | Contractors match "everyone gets Google Workspace", and an exclude rule removes it. |
+| Exclusion | Contractors match "everyone gets Google Workspace", and an exclude rule removes it. Another exclude rule removes the default work schedule ("contractors set their own hours"). |
 | Preview an attribute change | People → Carla → *Change attributes…* → `state = CA` → **Preview** |
 | Onboarding preview | Onboard → **Preview policies**. Shows every policy and its reason before the employee exists, plus knock-on effects (the manager may become a manager). |
 | Rule impact preview | Rules → edit any rule → **Preview impact** (who gains or loses what, plus tie warnings) |
@@ -83,7 +83,7 @@ curl -H "$AUTH" -X PATCH "127.0.0.1:5000/api/employees/E-003?dryRun=true" -H 'co
 
 | Concept | What it is |
 |---|---|
-| **Policy type** (slot) | Where policies go, with a **cardinality**: `single` (pay schedule, one per time-off category) or `multi` (apps, trainings, benefits), and an optional **default policy**. |
+| **Policy type** (slot) | Where policies go, with a **cardinality**: `single` (pay schedule, work schedule, one per time-off category: vacation, sick, parental) or `multi` (apps, trainings, benefits, clock-in locations), and an optional **default policy**. |
 | **Policy** | An option within a slot ("Tenured PTO, 20 days"), configured by its feature team. |
 | **Rule** | *Who* (a selector) gets *what* (a policy), with `tier` (rule / override), `effect` (include / exclude), `priority` and a window `[from, to)`. Versioned. |
 | **Selector** | JSON boolean expression (`all` / `any` / `not`, `attr <op> value`, `group`, `employees`): data, so it is stored, versioned, shown in English and analysed. |

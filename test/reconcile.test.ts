@@ -194,3 +194,78 @@ describe("groups and termination", () => {
     expect(cmd.addGroupMember(db, "oncall", "E-006", "2026-12-05", "t").assignments.added.map((a) => a.policyId)).toEqual(["app.pagerduty"]);
   });
 });
+
+describe("work schedules, parental leave and clock-in locations", () => {
+  const slot = async (date: string, emp: string, type: string) => {
+    const { resolveMany } = await import("../src/services/reconciler.js");
+    return resolveMany(db, date, [emp])[0]!.slots.find((s) => s.policyTypeId === type)!;
+  };
+  const events = (emp: string, policy: string) =>
+    db
+      .prepare(`SELECT e.as_of, e.action, l.actor FROM assignment_events e JOIN change_log l ON l.id = e.change_id WHERE e.employee_id = ? AND e.policy_id = ? ORDER BY e.id`)
+      .all(emp, policy) as { as_of: string; action: string; actor: string }[];
+
+  it("work schedule: the default applies unless a rule picks another, and contractors are excluded from it", async () => {
+    expect(has("E-001", "ws.standard")).toBe(true); // nobody overrides the default for the CEO
+    expect(has("E-006", "ws.warehouse")).toBe(true); // full-time hourly warehouse staff work 4×10
+    // Dev is a contractor: the exclude rule removes the default, so he has no work schedule at all.
+    const dev = await slot("2026-12-05", "E-004", "work_schedule");
+    expect(dev.policies).toEqual([]);
+    expect(dev.rejected[0]).toMatchObject({ policyId: "ws.standard", reason: 'Excluded by rule "Contractors set their own hours"' });
+  });
+
+  it("work schedule follows employment type: Hector went from part-time mornings to 4×10 when he went full-time", () => {
+    expect(events("E-006", "ws.part_time").map((e) => [e.as_of, e.action])).toEqual([["2023-09-18", "added"], ["2024-05-01", "removed"]]);
+    expect(events("E-006", "ws.warehouse").map((e) => [e.as_of, e.action])).toEqual([["2024-05-01", "added"]]);
+    // A part-time hire today would get mornings; going full-time outside the warehouse falls back to the default.
+    cmd.updateEmployee(db, "E-003", { effectiveDate: "2026-12-05", changes: { employmentType: "part_time" } }, "t");
+    expect(has("E-003", "ws.part_time")).toBe(true);
+    expect(has("E-003", "ws.standard")).toBe(false);
+  });
+
+  it("parental leave is tenure-gated in the US: the nightly job grants it on the first anniversary", () => {
+    // Ben joined 2020-06-15, after the policy launched (2021-01-04), so he got it a year after joining.
+    expect(events("E-002", "pl.us_paid")).toEqual([{ as_of: "2021-06-15", action: "added", actor: "nightly-job" }]);
+    // Ava already had a year when it launched, so the rule itself granted it.
+    expect(events("E-001", "pl.us_paid")).toEqual([{ as_of: "2021-01-04", action: "added", actor: "people-ops@foresight.com" }]);
+    expect(has("E-004", "pl.us_paid")).toBe(false); // contractors don't get it
+  });
+
+  it("parental leave is one policy per employee and follows the country", async () => {
+    const { resolveFlat } = await import("../src/services/reconciler.js");
+    const parental = (date: string) => resolveFlat(db, date, ["E-005"]).filter((a) => a.policyTypeId === "timeoff.parental").map((a) => a.policyId);
+    expect(parental("2022-01-01")).toEqual(["pl.uk_statutory"]); // London
+    expect(parental("2024-01-01")).toEqual(["pl.de"]); // Berlin: swapped, never both
+    expect(events("E-005", "pl.uk_statutory").at(-1)).toMatchObject({ as_of: "2023-09-01", action: "removed" });
+  });
+
+  it("clock-in locations are many-to-many: Hector has the mobile app and a site kiosk, and the kiosk follows his move", async () => {
+    const sites = async (date: string) => (await slot(date, "E-006", "clock_in")).policies.map((p) => p.policyId);
+    expect(await sites("2026-12-05")).toEqual(["cl.mobile", "cl.oakland"]);
+    expect(await sites("2027-01-15")).toEqual(["cl.austin", "cl.mobile"]);
+    // Salaried staff don't clock in anywhere.
+    expect((await slot("2026-12-05", "E-002", "clock_in")).policies).toEqual([]);
+    // The nightly job makes the swap on the move date.
+    const r = cmd.setClock(db, "2027-01-15", "t");
+    const key = (a: { employeeId: string; policyId: string }) => `${a.employeeId}:${a.policyId}`;
+    expect(r.assignments.added.map(key)).toContain("E-006:cl.austin");
+    expect(r.assignments.removed.map(key)).toContain("E-006:cl.oakland");
+    expect(has("E-006", "cl.mobile")).toBe(true);
+  });
+
+  it("no employee ever holds two policies in a single-cardinality slot", () => {
+    const dupes = db
+      .prepare(
+        `SELECT a.employee_id, a.policy_type_id, COUNT(*) AS n FROM assignments a JOIN policy_types t ON t.id = a.policy_type_id
+         WHERE t.cardinality = 'single' GROUP BY 1, 2 HAVING n > 1`,
+      )
+      .all();
+    expect(dupes).toEqual([]);
+    const types = (db.prepare(`SELECT id, cardinality FROM policy_types WHERE id IN ('work_schedule','timeoff.parental','clock_in') ORDER BY id`).all() as { id: string; cardinality: string }[]);
+    expect(types).toEqual([
+      { id: "clock_in", cardinality: "multi" },
+      { id: "timeoff.parental", cardinality: "single" },
+      { id: "work_schedule", cardinality: "single" },
+    ]);
+  });
+});
