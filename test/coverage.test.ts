@@ -90,17 +90,27 @@ describe("coverage check", () => {
   });
 });
 
+/** The API, signed in as the admin: `get(path)` and `post(path, body)`. */
+async function signedInApi() {
+  ensureUser(db, { username: "admin", name: "Admin", email: "admin@foresight.com", role: "HR administrator", password: "foresight@123" });
+  const app = createApp(db);
+  const login = await app.request("/api/auth/login", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username: "admin", password: "foresight@123" }),
+  });
+  const { token } = (await login.json()) as { token: string };
+  const headers = (auth: boolean): Record<string, string> => (auth ? { authorization: `Bearer ${token}` } : {});
+  return {
+    get: (path: string, auth = true) => app.request(path, { headers: headers(auth) }),
+    post: (path: string, body: unknown) =>
+      app.request(path, { method: "POST", headers: { ...headers(true), "content-type": "application/json" }, body: JSON.stringify(body) }),
+  };
+}
+
 describe("coverage API", () => {
   it("GET /api/coverage returns the check for a date, needs a session, and rejects bad dates", async () => {
-    ensureUser(db, { username: "admin", name: "Admin", email: "admin@foresight.com", role: "HR administrator", password: "foresight@123" });
-    const app = createApp(db);
-    const login = await app.request("/api/auth/login", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ username: "admin", password: "foresight@123" }),
-    });
-    const { token } = (await login.json()) as { token: string };
-    const get = (path: string, auth = true) => app.request(path, { headers: auth ? { authorization: `Bearer ${token}` } : {} });
+    const { get } = await signedInApi();
 
     expect((await get("/api/coverage", false)).status).toBe(401);
     hirePriya();
@@ -114,5 +124,55 @@ describe("coverage API", () => {
     const types = (await (await get("/api/policy-types")).json()) as { id: string; required: boolean }[];
     expect(types.find((t) => t.id === "holiday_calendar")!.required).toBe(true);
     expect(types.find((t) => t.id === "retirement")!.required).toBe(false);
+  });
+});
+
+describe("onboarding preview flags coverage gaps before the hire is saved", () => {
+  type HirePreview = { dryRun: true; coverage: { gaps: { employeeName: string; policyTypeId: string; reason: string }[]; excluded: { policyTypeId: string; reason: string }[] } };
+  const hire = (attrs: Record<string, unknown>) => ({
+    id: "E-007",
+    name: "Priya Sharma",
+    hireDate: TODAY,
+    attributes: { department: "Engineering", title: "Software Engineer", country: "IN", state: null, employmentType: "full_time", payType: "salaried", managerId: "E-002", ...attrs },
+  });
+  const employees = () => (db.prepare(`SELECT COUNT(*) AS n FROM employees`).get() as { n: number }).n;
+
+  it("a first hire in India would have no holiday calendar; the preview says so and saves nothing", async () => {
+    const { post } = await signedInApi();
+    const res = await post("/api/employees?dryRun=true", hire({}));
+    expect(res.status).toBe(200);
+    const p = (await res.json()) as HirePreview;
+    expect(p.coverage).toEqual({
+      gaps: [
+        {
+          employeeId: "E-007",
+          employeeName: "Priya Sharma",
+          policyTypeId: "holiday_calendar",
+          policyTypeName: "Holiday calendar",
+          reason: "No rule matches and Holiday calendar has no default",
+        },
+      ],
+      excluded: [],
+    });
+    expect(employees()).toBe(6);
+    // The dashboard's check agrees once she's hired.
+    expect((await post("/api/employees", hire({}))).status).toBe(201);
+    expect(gapsOf()).toEqual(["E-007:holiday_calendar"]);
+  });
+
+  it("a hire covered by the existing rules has no gaps, and a rule written first clears the warning", async () => {
+    const { post } = await signedInApi();
+    const us = (await (await post("/api/employees?dryRun=true", hire({ country: "US", state: "CA" }))).json()) as HirePreview;
+    expect(us.coverage.gaps).toEqual([]);
+    rule("Indian holiday calendar", "hol.in", { attr: "country", op: "eq", value: "IN" });
+    const india = (await (await post("/api/employees?dryRun=true", hire({}))).json()) as HirePreview;
+    expect(india.coverage.gaps).toEqual([]);
+  });
+
+  it("a contractor's missing work schedule is shown as deliberate, not as a gap", async () => {
+    const { post } = await signedInApi();
+    const p = (await (await post("/api/employees?dryRun=true", hire({ country: "US", state: "NY", employmentType: "contractor" }))).json()) as HirePreview;
+    expect(p.coverage.gaps).toEqual([]);
+    expect(p.coverage.excluded).toEqual([expect.objectContaining({ policyTypeId: "work_schedule", reason: 'Excluded by rule "Contractors set their own hours"' })]);
   });
 });

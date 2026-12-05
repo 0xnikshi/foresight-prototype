@@ -162,6 +162,8 @@ export interface CommandResult {
 export interface HirePreview {
   dryRun: true;
   resolution: EmployeeResolution;
+  /** Required slots the new hire would have empty: gaps (no rule, no default) and deliberate exclusions. */
+  coverage: { gaps: CoverageEntry[]; excluded: CoverageEntry[] };
   impact: Preview;
 }
 

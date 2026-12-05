@@ -5,7 +5,9 @@ import type { HirePreview, PresentedDiff } from "@/api/types";
 import AppIcon from "@/components/AppIcon.vue";
 import DiffList from "@/components/DiffList.vue";
 import SlotCard from "@/components/SlotCard.vue";
+import { confirm } from "@/composables/useConfirm";
 import { toast } from "@/composables/useToast";
+import { excludedNote, missingSentence } from "@/lib/coverage";
 import { fmtDate, nextEmployeeId } from "@/lib/format";
 import { OPT } from "@/lib/options";
 import { dataChanged, store } from "@/stores/app";
@@ -77,6 +79,11 @@ const totals = computed(() => {
   return { policies: slots.reduce((n, s) => n + s.policies.length, 0), rejected: slots.reduce((n, s) => n + s.rejected.length, 0) };
 });
 
+/** Required slots the hire would have empty (no rule, no default), e.g. no holiday calendar in a new country. */
+const gaps = computed(() => preview.value?.coverage.gaps ?? []);
+const gapIds = computed(() => new Set(gaps.value.map((g) => g.policyTypeId)));
+const missing = computed(() => missingSentence(form.name, gaps.value));
+
 async function onPreview() {
   const b = body();
   if (b) preview.value = await api.employees.previewHire(b);
@@ -85,6 +92,17 @@ async function onPreview() {
 async function onCreate() {
   const b = body();
   if (!b) return;
+  // Check coverage against the form as it is now (it may have changed since the last preview, or never been previewed).
+  preview.value = await api.employees.previewHire(b);
+  if (gaps.value.length) {
+    const ok = await confirm({
+      title: `${missing.value}`,
+      message: gaps.value.map((g) => `${g.policyTypeName}: ${g.reason}.`).join(" "),
+      note: "Everyone needs one. You can add a rule on the Rules page before or after hiring; the dashboard's Coverage card flags it until then.",
+      confirmLabel: "Create anyway",
+    });
+    if (!ok) return;
+  }
   const r = await api.employees.hire(b);
   const future = b.hireDate > store.clock;
   toast(
@@ -179,12 +197,24 @@ async function onCreate() {
             <div class="sub">changes for other people</div>
           </div>
         </div>
+        <div v-if="missing" class="warn cov-warn" data-testid="coverage-warning">
+          <b>⚠ {{ missing }}.</b>
+          <div v-for="g in gaps" :key="g.policyTypeId">{{ g.policyTypeName }}: {{ g.reason }}.</div>
+          <div>Everyone needs one. Add a rule on the <RouterLink to="/rules">Rules page</RouterLink> before or after the hire; until then the dashboard's Coverage card flags it.</div>
+        </div>
+        <div v-if="preview.coverage.excluded.length" class="muted cov-excl">Left out on purpose: {{ excludedNote(preview.coverage.excluded) }}</div>
         <div v-if="others && (others.added.length || others.removed.length)" class="card" style="margin-bottom: 16px">
           <div class="card-h"><h3>Knock-on effects for others</h3></div>
           <div class="card-b"><DiffList :diff="others" show-who /></div>
         </div>
-        <div class="slots"><SlotCard v-for="s in preview.resolution.slots" :key="s.policyTypeId" :item="s" /></div>
+        <div class="slots"><SlotCard v-for="s in preview.resolution.slots" :key="s.policyTypeId" :item="s" :missing="gapIds.has(s.policyTypeId)" /></div>
       </template>
     </div>
   </div>
 </template>
+
+<style scoped>
+.cov-warn { margin: 0 0 16px; font-size: 12.5px; display: flex; flex-direction: column; gap: 4px; }
+.cov-warn a { color: inherit; text-decoration: underline; }
+.cov-excl { font-size: 12px; margin: -6px 0 16px; }
+</style>

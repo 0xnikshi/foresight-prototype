@@ -8,7 +8,7 @@ import { resolveEmployee } from "../domain/resolver.js";
 import { describe, selectorSchema } from "../domain/selector.js";
 import * as auth from "../services/auth.js";
 import * as cmd from "../services/commands.js";
-import { coverage } from "../services/coverage.js";
+import { coverage, coverageOf, requiredTypeIds } from "../services/coverage.js";
 import { forecast, stats } from "../services/forecast.js";
 import { resolveMany } from "../services/reconciler.js";
 import { clientIp } from "./clientIp.js";
@@ -243,7 +243,14 @@ export function createApp(db: DB) {
         derived: { tenureYears: 0, isManager: false, directReports: 0 },
         groups: [],
       };
-      return c.json({ dryRun: true, resolution: resolveEmployee(snapshot, loadCatalog(db)), impact: previewOut(cmd.previewHire(db, input, actor(c))) });
+      const resolution = resolveEmployee(snapshot, loadCatalog(db));
+      return c.json({
+        dryRun: true,
+        resolution,
+        // Required slots the new hire would have empty (e.g. no holiday calendar for a first hire in a new country).
+        coverage: coverageOf(resolution, requiredTypeIds(db), input.name),
+        impact: previewOut(cmd.previewHire(db, input, actor(c))),
+      });
     }
     return c.json(result(cmd.hireEmployee(db, input, actor(c))), 201);
   });

@@ -21,7 +21,7 @@ All dates are `YYYY-MM-DD`. Every route that takes `date` defaults to the system
 | `GET /api/employees/:id/explain?date=&policyTypeId=` | – | `{facts, explanation: [{policyTypeName, lines[]}], history: [event + cause]}` |
 | `GET /api/employees?date=` | – | Employees employed on the date, with attributes, derived facts and groups |
 | `GET /api/employees/:id` | – | Employee with all attribute versions and memberships |
-| `POST /api/employees` | `{id, name, hireDate, attributes}` | 201 + write result. A dry run also returns `resolution` for the new hire |
+| `POST /api/employees` | `{id, name, hireDate, attributes}` | 201 + write result. A dry run also returns `resolution` for the new hire and `coverage: {gaps, excluded}`: required slots they'd have empty |
 | `PATCH /api/employees/:id` | `{effectiveDate, changes: {attr: value}}` | Write result / preview diff at the effective date |
 | `POST /api/employees/:id/terminate` | `{terminationDate}` | Write result |
 | `GET /api/rules` · `GET /api/rules/:id` | – | Current rules with English `condition` / one rule with `versions[]` |
