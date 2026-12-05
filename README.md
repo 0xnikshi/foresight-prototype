@@ -29,7 +29,7 @@ Sign in with **`admin` / `foresight@123`**. The API checks the password and issu
 Each API start seeds a fresh in-memory sample company: **6 employees with seven years of history** (12 policy types, 45 rules), with the system date pinned to **2026-12-05** so the demo is reproducible. The seed doesn't insert rows directly. It *replays* the company's life from its founding on 2019-03-01 through the real commands, running the nightly job on every date where something changed on its own, and stamps the audit trail with the historical dates. Set `DB_PATH=foresight.db` to persist data and `CLOCK=YYYY-MM-DD` to change the start date.
 
 ```bash
-npm test          # 73 API tests (drift fuzz test, forecast check, seeded history, schedules/parental/clock-in, auth, lockout, per-IP throttling, unlock) + 27 UI tests (audit wording, readable change details, rule builder)
+npm test          # 79 API tests (drift fuzz test, forecast check, seeded history, schedules/parental/clock-in, coverage check, auth, lockout, per-IP throttling, unlock) + 27 UI tests (audit wording, readable change details, rule builder)
 npm run typecheck # tsc for the API, vue-tsc for the UI
 npm run build     # production build of the UI into web/dist
 ```
@@ -62,6 +62,7 @@ Rules arrive in waves as the company grows. R-005 (Tenured PTO) was edited from 
 | Onboarding preview | Onboard → **Preview policies**. Shows every policy and its reason before the employee exists, plus knock-on effects (the manager may become a manager). |
 | Rule impact preview | Rules → edit any rule → **Preview impact** (who gains or loses what, plus tie warnings) |
 | Audit | Audit log tab, or `GET /api/employees/E-003/explain?date=2026-12-05` |
+| Coverage gap | Onboard someone with **country = India** and hire them. The dashboard's **Coverage** card flags them: no Holiday calendar (no rule, no default). Rules → new rule *Country is India* → Indian Public Holidays clears it. Dev's missing work schedule is listed as "left out on purpose", not a gap. |
 | What changes next? | Dashboard → **Upcoming changes** lists every date something will change on its own, with the reason and the diff. **Fast-forward to …** jumps there. |
 
 ```bash
@@ -84,7 +85,7 @@ curl -H "$AUTH" -X PATCH "127.0.0.1:5000/api/employees/E-003?dryRun=true" -H 'co
 
 | Concept | What it is |
 |---|---|
-| **Policy type** (slot) | Where policies go, with a **cardinality**: `single` (pay schedule, work schedule, one per time-off category: vacation, sick, parental) or `multi` (apps, trainings, benefits, clock-in locations), and an optional **default policy**. |
+| **Policy type** (slot) | Where policies go, with a **cardinality**: `single` (pay schedule, work schedule, one per time-off category: vacation, sick, parental) or `multi` (apps, trainings, benefits, clock-in locations), an optional **default**, and `required` if everyone needs one. |
 | **Policy** | An option within a slot ("Tenured PTO, 20 days"), configured by its feature team. |
 | **Rule** | *Who* (a selector) gets *what* (a policy), with `tier` (rule / override), `effect` (include / exclude), `priority` and a window `[from, to)`. Versioned. |
 | **Selector** | JSON boolean expression (`all` / `any` / `not`, `attr <op> value`, `group`, `employees`): data, so it is stored, versioned, shown in English and analysed. |
@@ -101,7 +102,7 @@ Every basis in the brief uses the same mechanism. Location, department and emplo
 3. **Order** candidates by a **total order**: tier (override > rule > default), then priority (descending), then rule id (ascending).
 4. **Decide by cardinality.** `single` takes the first candidate (or the slot default) and keeps every other match in `rejected` with a reason (*"Only one Pay schedule allowed; … a manual override outranks an assignment rule"*). `multi` takes the union, recording the deciding rule and `alsoGrantedBy`.
 
-Because the order is total, results don't depend on load order (tested). A tie settled by rule id is flagged `tieBroken`, and saving a rule that creates a real tie returns a warning.
+Because the order is total, results don't depend on load order (tested). A tie settled by rule id is flagged `tieBroken`, and saving a rule that creates one warns.
 
 ## 2. HLD: components and how a change flows
 
@@ -161,7 +162,7 @@ flowchart LR
 1. **Catalogue.** Enable policy types from templates, each with its cardinality and a default where everyone needs one (pay schedule).
 2. **People.** Import employees from the HRIS or a CSV; add groups for what the data lacks (on-call).
 3. **Rules, broad to narrow.** Company-wide rules first, then exceptions as higher-priority rules, exclusions or overrides, each previewed.
-4. **Review, then go live.** Spot-check profiles, the Rules page and upcoming changes before syncing to payroll and IT. Next: a coverage check ("3 people have no holiday calendar").
+4. **Review, then go live.** The dashboard's **coverage check** flags anyone missing a `required` slot (no rule, no default); then sync to payroll and IT.
 
 ### Auditability: "why does X have Y as of Z?"
 
@@ -172,7 +173,7 @@ flowchart LR
 ### Schema ([`src/db/schema.ts`](src/db/schema.ts))
 
 ```
-policy_types       id, cardinality (single | multi), default_policy_id
+policy_types       id, cardinality (single | multi), default_policy_id, required
 policies           id, policy_type_id, name, description
 employees          id, name, hire_date
 employee_versions  PK (employee_id, valid_from), valid_to, attributes JSON
@@ -193,7 +194,7 @@ Effective ranges are half-open `[from, to)`. `employee_versions` holds full snap
 
 ### API
 
-Every write accepts `?dryRun=true` (returns `{dryRun, date, diff, warnings}`, writes nothing) and otherwise returns `{changeId, scope, assignments: {added, removed, reattributed, summary}, warnings}`. Dates are `YYYY-MM-DD` and default to today. Core endpoints are below; all 33 are in [Appendix A](docs/appendix.md#a-api-reference).
+Every write accepts `?dryRun=true` (returns `{dryRun, date, diff, warnings}`, writes nothing) and otherwise returns `{changeId, scope, assignments: {added, removed, reattributed, summary}, warnings}`. Dates are `YYYY-MM-DD` and default to today. Core endpoints are below; all 34 are in [Appendix A](docs/appendix.md#a-api-reference).
 
 ```
 GET    /api/employees/:id/assignments?date= → resolved slots, with reasons

@@ -31,8 +31,8 @@ const rule = (policyId: string, over: Partial<Rule> = {}): Rule => ({
 
 const catalog = (rules: Rule[]): Catalog => ({
   policyTypes: [
-    { id: "pay", name: "Pay", cardinality: "single", defaultPolicyId: "pay.bw" },
-    { id: "apps", name: "Apps", cardinality: "multi", defaultPolicyId: null },
+    { id: "pay", name: "Pay", cardinality: "single", defaultPolicyId: "pay.bw", required: true },
+    { id: "apps", name: "Apps", cardinality: "multi", defaultPolicyId: null, required: false },
   ],
   policies: [
     { id: "pay.bw", policyTypeId: "pay", name: "Bi-weekly" },

@@ -21,6 +21,11 @@ export interface PolicyType {
   cardinality: Cardinality;
   /** Fallback for single slots when no rule matches (e.g. everyone needs a pay schedule). */
   defaultPolicyId: string | null;
+  /**
+   * Every employee must hold a policy in this slot (pay schedule, holiday calendar …). The resolver ignores it;
+   * the coverage check flags anyone left without one. Eligibility slots (retirement, shift policy) aren't required.
+   */
+  required: boolean;
 }
 
 export interface Policy {

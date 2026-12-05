@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS policy_types (
   id                TEXT PRIMARY KEY,
   name              TEXT NOT NULL,
   cardinality       TEXT NOT NULL CHECK (cardinality IN ('single','multi')),
-  default_policy_id TEXT REFERENCES policies(id)
+  default_policy_id TEXT REFERENCES policies(id),
+  required          INTEGER NOT NULL DEFAULT 0 CHECK (required IN (0,1))  -- everyone must hold one (coverage check)
 );
 
 CREATE TABLE IF NOT EXISTS policies (

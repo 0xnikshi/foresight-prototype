@@ -10,6 +10,7 @@ import type {
   AttrValue,
   AuditChange,
   CommandResult,
+  Coverage,
   EmployeeResolution,
   Explanation,
   Group,
@@ -96,6 +97,7 @@ export const api = {
   system: () => request<{ clock: ISODate }>("/system"),
   stats: () => request<Stats>("/stats"),
   upcoming: (days: number) => request<UpcomingEntry[]>(`/upcoming${qs({ days })}`),
+  coverage: (date: ISODate) => request<Coverage>(`/coverage${qs({ date })}`),
   policyTypes: () => request<PolicyType[]>("/policy-types"),
   /** Demo fast-forward: move "today" and run the nightly job for it. */
   setClock: (date: ISODate) => request<CommandResult>("/admin/clock", { method: "POST", body: { date } }),

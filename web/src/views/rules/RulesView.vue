@@ -43,6 +43,7 @@ async function remove(r: Rule) {
         <div class="typehead">
           <PolicyTile :type-id="t.id" small />
           <h4>{{ t.name }}</h4>
+          <span v-if="t.required" class="chip green" title="Everyone must have one; the dashboard's coverage check flags anyone without">required</span>
           <span class="chip" :class="t.cardinality === 'single' ? 'blue' : 'pink'">{{ t.cardinality === "single" ? "one per employee" : "many per employee" }}</span>
         </div>
         <div class="card tw">

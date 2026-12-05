@@ -31,14 +31,15 @@ const FOUNDER = "ava.chen@foresight.com";
 const PEOPLE_OPS = "people-ops@foresight.com";
 const NIGHTLY = "nightly-job";
 
-type PT = [id: string, name: string, cardinality: "single" | "multi", defaultPolicyId: string | null];
+/** `required`: everyone must hold one (the dashboard's coverage check). Eligibility-based slots are not. */
+type PT = [id: string, name: string, cardinality: "single" | "multi", defaultPolicyId: string | null, required?: "required"];
 const POLICY_TYPES: PT[] = [
-  ["pay_schedule", "Pay schedule", "single", "pay.biweekly"],
-  ["work_schedule", "Work schedule", "single", "ws.standard"],
-  ["timeoff.vacation", "Vacation policy", "single", "pto.standard"],
-  ["timeoff.sick", "Sick leave policy", "single", "sick.standard"],
+  ["pay_schedule", "Pay schedule", "single", "pay.biweekly", "required"],
+  ["work_schedule", "Work schedule", "single", "ws.standard", "required"],
+  ["timeoff.vacation", "Vacation policy", "single", "pto.standard", "required"],
+  ["timeoff.sick", "Sick leave policy", "single", "sick.standard", "required"],
   ["timeoff.parental", "Parental leave policy", "single", null],
-  ["holiday_calendar", "Holiday calendar", "single", null],
+  ["holiday_calendar", "Holiday calendar", "single", null, "required"],
   ["shift_policy", "Shift & overtime policy", "single", null],
   ["clock_in", "Clock-in locations", "multi", null],
   ["retirement", "Retirement plan", "single", null],
@@ -68,6 +69,7 @@ const POLICIES: [id: string, type: string, name: string][] = [
   ["hol.us", "holiday_calendar", "US Holidays"],
   ["hol.uk", "holiday_calendar", "UK Bank Holidays"],
   ["hol.de", "holiday_calendar", "German Public Holidays"],
+  ["hol.in", "holiday_calendar", "Indian Public Holidays"], // in the catalogue, but no rule uses it yet (see the coverage check)
   ["shift.us_hourly", "shift_policy", "US Hourly (weekly OT after 40h)"],
   ["shift.ca_hourly", "shift_policy", "California Hourly (daily OT after 8h)"],
   ["cl.mobile", "clock_in", "Mobile app, within 150 m of a work site"],
@@ -265,8 +267,8 @@ export function seed(db: DB, clock: ISODate = SEED_CLOCK) {
   db.transaction(() => {
     // Catalog (policy types are product configuration, not audited business data in this prototype).
     db.pragma("defer_foreign_keys = ON");
-    for (const [id, name, card, def] of POLICY_TYPES)
-      db.prepare(`INSERT INTO policy_types (id, name, cardinality, default_policy_id) VALUES (?,?,?,?)`).run(id, name, card, def);
+    for (const [id, name, card, def, required] of POLICY_TYPES)
+      db.prepare(`INSERT INTO policy_types (id, name, cardinality, default_policy_id, required) VALUES (?,?,?,?,?)`).run(id, name, card, def, required ? 1 : 0);
     for (const [id, type, name] of POLICIES) db.prepare(`INSERT INTO policies (id, policy_type_id, name) VALUES (?,?,?)`).run(id, type, name);
     for (const [id, name] of GROUPS) db.prepare(`INSERT INTO groups (id, name) VALUES (?,?)`).run(id, name);
 

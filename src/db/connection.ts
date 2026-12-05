@@ -11,6 +11,9 @@ export function openDb(path = ":memory:"): DB {
   // Databases created before groups could be deleted lack this column.
   const cols = db.prepare(`PRAGMA table_info(groups)`).all() as { name: string }[];
   if (!cols.some((c) => c.name === "deleted_at")) db.exec(`ALTER TABLE groups ADD COLUMN deleted_at TEXT`);
+  // …and policy types lack `required` from before the coverage check (they default to not required).
+  const typeCols = db.prepare(`PRAGMA table_info(policy_types)`).all() as { name: string }[];
+  if (!typeCols.some((c) => c.name === "required")) db.exec(`ALTER TABLE policy_types ADD COLUMN required INTEGER NOT NULL DEFAULT 0`);
   return db;
 }
 

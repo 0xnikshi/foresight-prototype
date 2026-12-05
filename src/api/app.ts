@@ -8,6 +8,7 @@ import { resolveEmployee } from "../domain/resolver.js";
 import { describe, selectorSchema } from "../domain/selector.js";
 import * as auth from "../services/auth.js";
 import * as cmd from "../services/commands.js";
+import { coverage } from "../services/coverage.js";
 import { forecast, stats } from "../services/forecast.js";
 import { resolveMany } from "../services/reconciler.js";
 import { clientIp } from "./clientIp.js";
@@ -132,6 +133,9 @@ export function createApp(db: DB) {
     if (!Number.isInteger(days) || days < 1 || days > 730) throw new HTTPException(400, { message: "days must be an integer between 1 and 730" });
     return c.json(forecast(db, days).map((e) => ({ ...e, diff: presentDiff(db, e.diff) })));
   });
+
+  /** Coverage check: employees employed on `date` who are missing a required policy (gaps), and those excluded on purpose. */
+  app.get("/api/coverage", (c) => c.json(coverage(db, dateParam(c))));
 
   app.get("/api/policy-types", (c) => {
     const policies = getPolicies(db);

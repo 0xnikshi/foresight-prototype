@@ -49,6 +49,8 @@ export interface PolicyType {
   name: string;
   cardinality: Cardinality;
   defaultPolicyId: string | null;
+  /** Everyone must hold a policy in this slot; the coverage check flags anyone without one. */
+  required: boolean;
   policies: Policy[];
 }
 
@@ -219,6 +221,24 @@ export interface Stats {
   fromDefaults: number;
   changes: number;
   events: number;
+}
+
+/** One employee missing a required policy type, and why. */
+export interface CoverageEntry {
+  employeeId: string;
+  employeeName: string;
+  policyTypeId: string;
+  policyTypeName: string;
+  reason: string;
+}
+export interface Coverage {
+  date: ISODate;
+  employees: number;
+  requiredTypes: { id: string; name: string }[];
+  /** No rule and no default: needs an admin. */
+  gaps: CoverageEntry[];
+  /** Emptied by an exclude rule on purpose: listed for review. */
+  excluded: CoverageEntry[];
 }
 
 export interface UpcomingEntry {

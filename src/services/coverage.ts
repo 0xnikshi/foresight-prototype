@@ -1,0 +1,57 @@
+/**
+ * Coverage check: who is missing a policy they must have?
+ *
+ * A policy type marked `required` (pay schedule, holiday calendar …) must hold a policy for every employee.
+ * A required slot can be empty for two reasons, and they mean different things:
+ *  - a **gap**: no rule matched and the slot has no default. Nobody decided this, so it's flagged
+ *    (e.g. the first hire in a new country, before anyone wrote that country's holiday-calendar rule).
+ *  - an **exclusion**: rules matched but an exclude rule removed them (e.g. "contractors set their own hours").
+ *    That was a decision, so it's listed for review but not flagged.
+ *
+ * Read-only: it resolves everyone employed on the date with the same resolver as everything else.
+ */
+import type { DB } from "../db/connection.js";
+import { getPolicyTypes } from "../db/repo.js";
+import type { ISODate } from "../domain/types.js";
+import { resolveMany } from "./reconciler.js";
+
+export interface CoverageEntry {
+  employeeId: string;
+  employeeName: string;
+  policyTypeId: string;
+  policyTypeName: string;
+  /** Plain-English reason, e.g. "No rule matches and Holiday calendar has no default". */
+  reason: string;
+}
+
+export interface Coverage {
+  date: ISODate;
+  /** Employees employed on the date (everyone checked). */
+  employees: number;
+  /** The slots everyone must have. */
+  requiredTypes: { id: string; name: string }[];
+  /** Unintended: no rule and no default. These need an admin. */
+  gaps: CoverageEntry[];
+  /** Intended: emptied by an exclude rule. Listed so they can be reviewed. */
+  excluded: CoverageEntry[];
+}
+
+export function coverage(db: DB, date: ISODate): Coverage {
+  const required = getPolicyTypes(db).filter((t) => t.required);
+  const requiredIds = new Set(required.map((t) => t.id));
+  const resolutions = resolveMany(db, date, "all");
+  const names = new Map((db.prepare(`SELECT id, name FROM employees`).all() as { id: string; name: string }[]).map((e) => [e.id, e.name]));
+
+  const gaps: CoverageEntry[] = [];
+  const excluded: CoverageEntry[] = [];
+  for (const r of resolutions) {
+    for (const slot of r.slots) {
+      if (!requiredIds.has(slot.policyTypeId) || slot.policies.length > 0) continue;
+      const entry = { employeeId: r.employeeId, employeeName: names.get(r.employeeId) ?? r.employeeId, policyTypeId: slot.policyTypeId, policyTypeName: slot.policyTypeName };
+      // An empty slot with rejected candidates means everything that matched was excluded on purpose.
+      if (slot.rejected.length > 0) excluded.push({ ...entry, reason: [...new Set(slot.rejected.map((c) => c.reason))].join("; ") });
+      else gaps.push({ ...entry, reason: `No rule matches and ${slot.policyTypeName} has no default` });
+    }
+  }
+  return { date, employees: resolutions.length, requiredTypes: required.map((t) => ({ id: t.id, name: t.name })), gaps, excluded };
+}

@@ -21,5 +21,10 @@ app.get("/", (c) => c.json({ service: "foresight-policy-engine", api: "/api", ui
 serve({ fetch: app.fetch, port, hostname }, () => {
   console.log(`Foresight API running on http://${hostname}:${port}/api`);
   console.log(`Auth: Bearer tokens from POST /api/auth/login, valid ${SESSION_TTL_MINUTES} minutes.`);
-  console.log(fresh ? "Seeded sample company (6 employees, 36 rules, history replayed from 2019)." : "Using existing database.");
+  const count = (from: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${from}`).get() as { n: number }).n;
+  console.log(
+    fresh
+      ? `Seeded sample company (${count("employees")} employees, ${count("rules WHERE deleted_at IS NULL")} rules, history replayed from 2019).`
+      : "Using existing database.",
+  );
 });

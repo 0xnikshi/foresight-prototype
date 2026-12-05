@@ -5,6 +5,7 @@ import { fmtDate, fmtTime, plural } from "@/lib/format";
 import { nameOf, policyName, store } from "@/stores/app";
 import { currentUser } from "@/stores/session";
 import { computed, ref, watch } from "vue";
+import CoverageCard from "./dashboard/CoverageCard.vue";
 import UpcomingCard from "./dashboard/UpcomingCard.vue";
 
 const stats = ref<Stats>();
@@ -60,6 +61,7 @@ const blurb = computed(() =>
           <div class="sub">{{ stats.singleTypes }} one-per-employee · {{ stats.policyTypes - stats.singleTypes }} many</div>
         </div>
       </div>
+      <CoverageCard />
       <div v-if="stats" class="duo">
         <div class="card wstat">
           <h4>Active assignments</h4>

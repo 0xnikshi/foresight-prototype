@@ -38,9 +38,10 @@ export function ruleFromRow(r: RuleRow): Rule {
 }
 
 export function getPolicyTypes(db: DB): PolicyType[] {
-  return db
-    .prepare(`SELECT id, name, cardinality, default_policy_id AS defaultPolicyId FROM policy_types ORDER BY id`)
-    .all() as PolicyType[];
+  const rows = db
+    .prepare(`SELECT id, name, cardinality, default_policy_id AS defaultPolicyId, required FROM policy_types ORDER BY id`)
+    .all() as (Omit<PolicyType, "required"> & { required: number })[];
+  return rows.map((r) => ({ ...r, required: r.required === 1 }));
 }
 
 export function getPolicies(db: DB): Policy[] {

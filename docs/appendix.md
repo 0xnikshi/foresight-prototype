@@ -32,7 +32,7 @@ All dates are `YYYY-MM-DD`. Every route that takes `date` defaults to the system
 | `POST /api/groups` · `PATCH /api/groups/:id` · `DELETE /api/groups/:id` | `{id, name}` · `{name}` · – | Create, rename, soft-delete. Delete is refused while a rule uses the group or it has current or scheduled members |
 | `POST /api/groups/:id/members` | `{employeeId, effectiveDate}` | Write result (`?dryRun=true` previews) |
 | `DELETE /api/groups/:id/members/:employeeId?date=` | – | Write result (`?dryRun=true` previews) |
-| `GET /api/policy-types` | – | Slots with their policies |
+| `GET /api/policy-types` | – | Slots with their policies and `required` flag |
 | `GET /api/policies/:id/assignees` | – | Who holds this policy today (from the materialised table) |
 | `GET /api/audit/changes?entityId=` | – | Change log |
 | `GET /api/audit/assignments?employeeId=` or `?changeId=` | – | Assignment events joined to their cause. `changeId` returns every event one change caused (the UI's audit detail view) |
@@ -42,6 +42,7 @@ All dates are `YYYY-MM-DD`. Every route that takes `date` defaults to the system
 | `POST /api/admin/users/:username/unlock` | – | `{username, wasLocked, lockedUntil, changeId}`. Clears the account's lock and failed sign-ins; logged in the audit trail when a lock was lifted. 404 if there's no such account and nothing to clear |
 | `GET /api/system` | – | `{clock}`: the system date ("today") |
 | `GET /api/stats` | – | Headline counts for the dashboard |
+| `GET /api/coverage?date=` | – | `{date, employees, requiredTypes, gaps[], excluded[]}`: who is missing a required policy (no rule, no default), and who was left out by an exclude rule |
 | `GET /api/upcoming?days=90` | – | `[{date, causes[], diff}]`: what will change on its own (scheduled changes, rule windows, anniversaries) and when |
 
 ## B. Authentication and sign-in protection
