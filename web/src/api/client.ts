@@ -11,6 +11,7 @@ import type {
   AuditChange,
   CommandResult,
   Coverage,
+  CoveragePreview,
   EmployeeResolution,
   Explanation,
   Group,
@@ -23,7 +24,6 @@ import type {
   RuleInput,
   Stats,
   UpcomingEntry,
-  UpdatePreview,
 } from "./types";
 
 export class ApiError extends Error {
@@ -109,7 +109,7 @@ export const api = {
     explain: (id: string, date: ISODate) => request<Explanation>(`/employees/${id}/explain${qs({ date })}`),
     previewHire: (body: HireInput) => request<HirePreview>("/employees?dryRun=true", { method: "POST", body }),
     hire: (body: HireInput) => request<CommandResult>("/employees", { method: "POST", body }),
-    previewUpdate: (id: string, body: UpdateInput) => request<UpdatePreview>(`/employees/${id}?dryRun=true`, { method: "PATCH", body }),
+    previewUpdate: (id: string, body: UpdateInput) => request<CoveragePreview>(`/employees/${id}?dryRun=true`, { method: "PATCH", body }),
     update: (id: string, body: UpdateInput) => request<CommandResult>(`/employees/${id}`, { method: "PATCH", body }),
     previewTerminate: (id: string, terminationDate: ISODate) =>
       request<Preview>(`/employees/${id}/terminate?dryRun=true`, { method: "POST", body: { terminationDate } }),
@@ -118,11 +118,11 @@ export const api = {
 
   rules: {
     list: () => request<Rule[]>("/rules"),
-    previewCreate: (body: RuleInput) => request<Preview>("/rules?dryRun=true", { method: "POST", body }),
+    previewCreate: (body: RuleInput) => request<CoveragePreview>("/rules?dryRun=true", { method: "POST", body }),
     create: (body: RuleInput) => request<CommandResult & { ruleId: string }>("/rules", { method: "POST", body }),
-    previewUpdate: (id: string, body: Partial<RuleInput>) => request<Preview>(`/rules/${id}?dryRun=true`, { method: "PATCH", body }),
+    previewUpdate: (id: string, body: Partial<RuleInput>) => request<CoveragePreview>(`/rules/${id}?dryRun=true`, { method: "PATCH", body }),
     update: (id: string, body: Partial<RuleInput>) => request<CommandResult>(`/rules/${id}`, { method: "PATCH", body }),
-    previewDelete: (id: string) => request<Preview>(`/rules/${id}?dryRun=true`, { method: "DELETE" }),
+    previewDelete: (id: string) => request<CoveragePreview>(`/rules/${id}?dryRun=true`, { method: "DELETE" }),
     delete: (id: string) => request<CommandResult>(`/rules/${id}`, { method: "DELETE" }),
   },
 

@@ -6,7 +6,7 @@
  * would still match California rules).
  */
 import { api, type UpdateInput } from "@/api/client";
-import type { Attributes, UpdatePreview } from "@/api/types";
+import type { Attributes, CoveragePreview } from "@/api/types";
 import AppIcon from "@/components/AppIcon.vue";
 import DiffList from "@/components/DiffList.vue";
 import { confirm } from "@/composables/useConfirm";
@@ -24,7 +24,7 @@ const key = ref<EditableAttr>("department");
 const value = ref("");
 const usState = ref("");
 const date = ref(props.defaultDate);
-const preview = ref<UpdatePreview | null>(null);
+const preview = ref<CoveragePreview | null>(null);
 const invalid = ref(false);
 
 const current = computed(() => props.attributes[key.value] ?? null);

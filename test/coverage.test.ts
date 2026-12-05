@@ -107,6 +107,7 @@ async function signedInApi() {
       app.request(path, { method: "POST", headers: { ...headers(true), "content-type": "application/json" }, body: JSON.stringify(body) }),
     patch: (path: string, body: unknown) =>
       app.request(path, { method: "PATCH", headers: { ...headers(true), "content-type": "application/json" }, body: JSON.stringify(body) }),
+    del: (path: string) => app.request(path, { method: "DELETE", headers: headers(true) }),
   };
 }
 
@@ -200,6 +201,7 @@ describe("attribute-change preview flags coverage gaps the change would cause", 
         },
       ],
       excluded: [],
+      resolved: [],
     });
     expect(p.diff.removed.map((a) => a.policyId)).toContain("hol.de");
     expect(attrsOf("E-005")).toBe(before);
@@ -207,7 +209,7 @@ describe("attribute-change preview flags coverage gaps the change would cause", 
   });
 
   it("a change that keeps everyone covered has no gaps, and a rule written first clears the warning", () => {
-    expect(cmd.previewUpdate(db, "E-003", { effectiveDate: TODAY, changes: { state: "CA" } }, "t").coverage).toEqual({ gaps: [], excluded: [] });
+    expect(cmd.previewUpdate(db, "E-003", { effectiveDate: TODAY, changes: { state: "CA" } }, "t").coverage).toEqual({ gaps: [], excluded: [], resolved: [] });
     rule("Indian holiday calendar", "hol.in", { attr: "country", op: "eq", value: "IN" });
     expect(relocate("E-005", "IN").coverage.gaps).toEqual([]);
   });
@@ -243,5 +245,65 @@ describe("attribute-change preview flags coverage gaps the change would cause", 
     expect(body.coverage.gaps).toEqual([expect.objectContaining({ policyTypeId: "holiday_calendar", isNew: true })]);
     expect((await patch("/api/employees/E-005", change)).status).toBe(200);
     expect(gapsOf()).toEqual(["E-005:holiday_calendar"]);
+  });
+});
+
+describe("rule previews flag coverage gaps company-wide", () => {
+  const who = (entries: { employeeId: string; policyTypeId: string; isNew?: boolean }[]) =>
+    entries.map((e) => `${e.employeeId}:${e.policyTypeId}${e.isNew === undefined ? "" : e.isNew ? ":new" : ":old"}`);
+  const US = ["E-001", "E-002", "E-003", "E-004", "E-006"];
+
+  it("deleting the US holiday-calendar rule would leave all five US employees without one, and saves nothing", () => {
+    const p = cmd.previewRuleDelete(db, "R-010", "t");
+    expect(who(p.coverage.gaps)).toEqual(US.map((id) => `${id}:holiday_calendar:new`));
+    expect(p.coverage.gaps[0]!.reason).toBe("No rule matches and Holiday calendar has no default");
+    expect(who(p.coverage.excluded)).toEqual(["E-004:work_schedule:old"]); // Dev's existing exclusion, not caused by this
+    expect(p.coverage.resolved).toEqual([]);
+    expect(gapsOf()).toEqual([]);
+  });
+
+  it("narrowing the rule to California leaves only the New York employee uncovered", () => {
+    const p = cmd.previewRuleUpdate(db, "R-010", { selector: { all: [{ attr: "country", op: "eq", value: "US" }, { attr: "state", op: "eq", value: "CA" }] } }, "t");
+    expect(who(p.coverage.gaps)).toEqual(["E-003:holiday_calendar:new"]);
+  });
+
+  it("a new rule that fills a gap is reported as resolving it", () => {
+    hirePriya();
+    const p = cmd.previewRuleCreate(
+      db,
+      { name: "Indian holiday calendar", policyId: "hol.in", selector: { attr: "country", op: "eq", value: "IN" }, tier: "rule", effect: "include", priority: 10, effectiveFrom: TODAY, effectiveTo: null },
+      "t",
+    );
+    expect(p.coverage.gaps).toEqual([]);
+    expect(who(p.coverage.resolved)).toEqual(["E-007:holiday_calendar"]);
+  });
+
+  it("an exclude rule that empties a slot is a new deliberate exclusion, not a gap", () => {
+    const p = cmd.previewRuleCreate(
+      db,
+      { name: "Contractors follow their client's holidays", policyId: "hol.us", selector: { attr: "employmentType", op: "eq", value: "contractor" }, tier: "rule", effect: "exclude", priority: 10, effectiveFrom: TODAY, effectiveTo: null },
+      "t",
+    );
+    expect(p.coverage.gaps).toEqual([]);
+    expect(who(p.coverage.excluded)).toEqual(["E-004:holiday_calendar:new", "E-004:work_schedule:old"]);
+  });
+
+  it("an unrelated rule change doesn't claim gaps that were already there", () => {
+    hirePriya();
+    const p = cmd.previewRuleDelete(db, "R-024", "t"); // GitHub for Engineering
+    expect(who(p.coverage.gaps)).toEqual(["E-007:holiday_calendar:old"]);
+    expect(p.coverage.resolved).toEqual([]);
+  });
+
+  it("the rule preview endpoints return the coverage, and deleting for real produces the gaps", async () => {
+    const { patch, del } = await signedInApi();
+    type Body = { dryRun: boolean; coverage: { gaps: { employeeId: string; policyTypeId: string; isNew: boolean }[] } };
+    const preview = (await (await del("/api/rules/R-010?dryRun=true")).json()) as Body;
+    expect(preview.dryRun).toBe(true);
+    expect(who(preview.coverage.gaps)).toEqual(US.map((id) => `${id}:holiday_calendar:new`));
+    const edit = (await (await patch("/api/rules/R-010?dryRun=true", { selector: { attr: "country", op: "eq", value: "GB" } })).json()) as Body;
+    expect(who(edit.coverage.gaps)).toEqual(US.map((id) => `${id}:holiday_calendar:new`));
+    expect((await del("/api/rules/R-010")).status).toBe(200);
+    expect(gapsOf()).toEqual(US.map((id) => `${id}:holiday_calendar`));
   });
 });

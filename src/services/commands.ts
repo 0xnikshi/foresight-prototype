@@ -15,8 +15,8 @@ import { diffAssignments, type AssignmentDiff } from "../domain/diff.js";
 import { evaluate, inputsOf } from "../domain/selector.js";
 import type { AttrValue, ISODate, Rule, Selector } from "../domain/types.js";
 import { unlockUser } from "./auth.js";
-import { compareCoverage, coverageOf, requiredTypeIds, type ChangeCoverage } from "./coverage.js";
-import { reconcile, resolveFlat, resolveMany, type Scope } from "./reconciler.js";
+import { compareCoverage, coverageIn, type ChangeCoverage } from "./coverage.js";
+import { reconcile, resolveFlat, type Scope } from "./reconciler.js";
 
 export class CommandError extends Error {
   constructor(
@@ -411,10 +411,16 @@ export function previewHire(db: DB, input: HireInput, actor: string): Preview {
   });
 }
 
-/** An attribute-change preview also says which required policies the person would be left without. */
-export type UpdatePreview = Preview & { coverage: ChangeCoverage };
+/** A preview that also says who would be left without a required policy (and whose gap it fixes). */
+export type CoveragePreview = Preview & { coverage: ChangeCoverage };
 
-export function previewUpdate(db: DB, id: string, input: UpdateInput, actor: string): UpdatePreview {
+/** `preview` plus coverage of the same people on the same date, before and after the change. */
+function previewCoverage(db: DB, date: ISODate, scope: Scope, mutate: () => void): CoveragePreview {
+  const { preview: p, before, after } = previewWith(db, date, scope, mutate, () => coverageIn(db, date, scope));
+  return { ...p, coverage: compareCoverage(before, after) };
+}
+
+export function previewUpdate(db: DB, id: string, input: UpdateInput, actor: string): CoveragePreview {
   const emp = getEmployee(db, id);
   if (!emp) throw new CommandError(`Employee ${id} not found`, 404);
   const date = atLeastToday(db, input.effectiveDate);
@@ -422,29 +428,25 @@ export function previewUpdate(db: DB, id: string, input: UpdateInput, actor: str
   const scope = [id];
   if ("managerId" in input.changes)
     for (const m of [current?.attributes.managerId, input.changes.managerId]) if (typeof m === "string") scope.push(m);
-  // Coverage on the effective date, before and after (e.g. relocating to a country with no holiday-calendar rule).
-  const required = requiredTypeIds(db);
-  const coverageNow = () => {
-    const r = resolveMany(db, date, [id])[0];
-    return r ? coverageOf(r, required, emp.name) : { gaps: [], excluded: [] };
-  };
-  const { preview: p, before, after } = previewWith(db, date, scope, () => void applyUpdate(db, id, input, actor), coverageNow);
+  // Coverage is checked for the person themselves (e.g. relocating to a country with no holiday-calendar rule).
+  const { preview: p, before, after } = previewWith(db, date, scope, () => void applyUpdate(db, id, input, actor), () => coverageIn(db, date, [id]));
   return { ...p, coverage: compareCoverage(before, after) };
 }
 
-export function previewRuleCreate(db: DB, input: RuleInput, actor: string): Preview {
-  return preview(db, atLeastToday(db, input.effectiveFrom), "all", () => applyCreateRule(db, input, actor));
+// Rule previews check coverage company-wide: deleting "US holiday calendar" leaves every US employee without one.
+export function previewRuleCreate(db: DB, input: RuleInput, actor: string): CoveragePreview {
+  return previewCoverage(db, atLeastToday(db, input.effectiveFrom), "all", () => void applyCreateRule(db, input, actor));
 }
 
-export function previewRuleUpdate(db: DB, id: string, patch: Partial<RuleInput>, actor: string): Preview {
+export function previewRuleUpdate(db: DB, id: string, patch: Partial<RuleInput>, actor: string): CoveragePreview {
   const current = getRule(db, id);
   if (!current) throw new CommandError(`Rule ${id} not found`, 404);
   const from = patch.effectiveFrom ?? current.effectiveFrom;
-  return preview(db, atLeastToday(db, from), "all", () => applyUpdateRule(db, id, patch, actor));
+  return previewCoverage(db, atLeastToday(db, from), "all", () => void applyUpdateRule(db, id, patch, actor));
 }
 
-export function previewRuleDelete(db: DB, id: string, actor: string): Preview {
-  return preview(db, getClock(db), "all", () => {
+export function previewRuleDelete(db: DB, id: string, actor: string): CoveragePreview {
+  return previewCoverage(db, getClock(db), "all", () => {
     applyDeleteRule(db, id, actor);
   });
 }

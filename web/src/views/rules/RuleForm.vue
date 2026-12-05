@@ -5,10 +5,12 @@
  * can't show (nested AND/OR) opens straight in JSON.
  */
 import { api } from "@/api/client";
-import type { Group, PolicyType, PresentedDiff, Rule, RuleInput, Selector } from "@/api/types";
+import type { CoveragePreview, Group, PolicyType, PresentedDiff, Rule, RuleInput, Selector } from "@/api/types";
 import AppIcon from "@/components/AppIcon.vue";
 import DiffList from "@/components/DiffList.vue";
+import { confirm } from "@/composables/useConfirm";
 import { toast } from "@/composables/useToast";
+import { peopleMissing, peopleResolved } from "@/lib/coverage";
 import { fmtDate } from "@/lib/format";
 import { EVERYONE, fromSelector, problems, toSelector, type Builder } from "@/lib/ruleBuilder";
 import { describeSelector } from "@/lib/selector";
@@ -85,7 +87,20 @@ function toForm() {
 }
 
 /** Result panel under the buttons: a preview or what a save did. */
-const outcome = ref<{ kind: "preview" | "saved"; date?: string; summary: string; warnings: string[]; diff: PresentedDiff } | null>(null);
+const outcome = ref<{
+  kind: "preview" | "saved";
+  date?: string;
+  summary: string;
+  warnings: string[];
+  diff: PresentedDiff;
+  coverage?: CoveragePreview["coverage"];
+} | null>(null);
+
+/** Company-wide coverage in a preview: who this rule change would leave without a required policy, and whose gap it fixes. */
+const gapsOf = (c: CoveragePreview["coverage"] | undefined, isNew: boolean) => peopleMissing(c?.gaps.filter((g) => g.isNew === isNew) ?? []);
+const newGaps = computed(() => gapsOf(outcome.value?.coverage, true));
+const oldGaps = computed(() => gapsOf(outcome.value?.coverage, false));
+const fixed = computed(() => peopleResolved(outcome.value?.coverage?.resolved ?? []));
 
 /** Set by a save so the "Saved." panel survives the form resetting. */
 let keepOutcome = false;
@@ -147,16 +162,31 @@ function body(): RuleInput | null {
   };
 }
 
+const previewOf = (b: RuleInput) => (props.editing ? api.rules.previewUpdate(props.editing.id, b) : api.rules.previewCreate(b));
+
 async function onPreview() {
   const b = body();
   if (!b) return;
-  const p = props.editing ? await api.rules.previewUpdate(props.editing.id, b) : await api.rules.previewCreate(b);
-  outcome.value = { kind: "preview", date: p.date, summary: p.diff.summary, warnings: p.warnings, diff: p.diff };
+  const p = await previewOf(b);
+  outcome.value = { kind: "preview", date: p.date, summary: p.diff.summary, warnings: p.warnings, diff: p.diff, coverage: p.coverage };
 }
 
 async function onSave() {
   const b = body();
   if (!b) return;
+  // Re-check the rule as it is now; only ask when this change itself would leave someone without a required policy.
+  const p = await previewOf(b);
+  const missing = gapsOf(p.coverage, true);
+  if (missing.length) {
+    outcome.value = { kind: "preview", date: p.date, summary: p.diff.summary, warnings: p.warnings, diff: p.diff, coverage: p.coverage };
+    const ok = await confirm({
+      title: "Leave people without a required policy?",
+      message: `After this change, ${missing.join("; ")}.`,
+      note: "Everyone needs one. The dashboard's Coverage card flags it until a rule or default covers them.",
+      confirmLabel: "Save anyway",
+    });
+    if (!ok) return;
+  }
   const r = props.editing ? await api.rules.update(props.editing.id, b) : await api.rules.create(b);
   toast(props.editing ? `${props.editing.id} saved` : "Rule created", `Today: ${r.assignments.summary}`, r.assignments);
   outcome.value = { kind: "saved", summary: r.assignments.summary, warnings: r.warnings, diff: r.assignments };
@@ -220,6 +250,14 @@ async function onSave() {
         </div>
         <div v-else style="margin: 4px 0 8px"><b style="font-weight: 500">Saved.</b> <span class="muted">Today: {{ outcome.summary }}</span></div>
         <div v-for="(w, i) in outcome.warnings" :key="i" class="warn">⚠ {{ w }}</div>
+        <template v-if="outcome.kind === 'preview'">
+          <div v-if="newGaps.length" class="warn cov" data-testid="rule-coverage-warning">
+            <b>⚠ After this change:</b>
+            <div v-for="s in newGaps" :key="s">{{ s }}.</div>
+          </div>
+          <div v-for="s in fixed" :key="s" class="cov-fixed" data-testid="rule-coverage-fixed">✓ {{ s }}.</div>
+          <div v-if="oldGaps.length" class="muted cov-note">Already missing before this change: {{ oldGaps.join("; ") }}.</div>
+        </template>
         <DiffList :diff="outcome.diff" show-who />
       </div>
     </div>
@@ -232,4 +270,7 @@ async function onSave() {
 .linkish:hover { text-decoration: underline; }
 .reads { font-size: 12px; color: var(--ink-2); background: var(--row); border: 1px dashed var(--line-2); border-radius: var(--r-sm); padding: 7px 10px; }
 textarea.mono { font-size: 12px; }
+.cov { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
+.cov-fixed { color: var(--green); font-size: 12.5px; margin: 6px 0; }
+.cov-note { font-size: 12px; margin: 6px 0; }
 </style>

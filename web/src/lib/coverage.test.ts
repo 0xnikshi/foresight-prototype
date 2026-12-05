@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { CoverageEntry } from "../api/types";
-import { changeSentence, excludedNote, firstName, missingSentence } from "./coverage";
+import { changeSentence, excludedNote, firstName, missingSentence, peopleMissing, peopleResolved } from "./coverage";
 
-const gap = (policyTypeName: string, reason = `No rule matches and ${policyTypeName} has no default`): CoverageEntry => ({
+const gap = (policyTypeName: string, reason = `No rule matches and ${policyTypeName} has no default`, employeeName = "Priya Sharma"): CoverageEntry => ({
   employeeId: "E-007",
-  employeeName: "Priya Sharma",
+  employeeName,
   policyTypeId: policyTypeName.toLowerCase().replace(/ /g, "_"),
   policyTypeName,
   reason,
@@ -34,5 +34,23 @@ describe("onboarding coverage wording", () => {
     expect(excludedNote([gap("Work schedule", 'Excluded by rule "Contractors set their own hours"')])).toBe(
       'Work schedule (Excluded by rule "Contractors set their own hours")',
     );
+  });
+
+  it("rule previews say who would be left without what, grouped by slot", () => {
+    const hol = (name: string) => gap("Holiday calendar", undefined, name);
+    expect(peopleMissing([hol("Carla Diaz")])).toEqual(["Carla Diaz will have no Holiday calendar"]);
+    expect(peopleMissing([hol("Ava Chen"), hol("Ben Okafor")])).toEqual(["Ava Chen and Ben Okafor will have no Holiday calendar"]);
+    expect(peopleMissing(["Ava Chen", "Ben Okafor", "Carla Diaz", "Dev Patel", "Hector Ruiz"].map(hol))).toEqual([
+      "5 people will have no Holiday calendar (Ava Chen, Ben Okafor, Carla Diaz, Dev Patel and Hector Ruiz)",
+    ]);
+    expect(peopleMissing([hol("Ava Chen"), gap("Pay schedule", undefined, "Ava Chen"), hol("Ben Okafor")])).toEqual([
+      "Ava Chen and Ben Okafor will have no Holiday calendar",
+      "Ava Chen will have no Pay schedule",
+    ]);
+  });
+
+  it("and whose gap a rule change fixes", () => {
+    expect(peopleResolved([gap("Holiday calendar")])).toEqual(["Priya Sharma will now have a Holiday calendar"]);
+    expect(peopleResolved([])).toEqual([]);
   });
 });
