@@ -10,7 +10,6 @@ defineProps<{ item: SlotResolution }>();
   <div class="card slot">
     <div class="card-h">
       <div class="slot-t"><PolicyTile :type-id="item.policyTypeId" /><h3>{{ item.policyTypeName }}</h3></div>
-      <span class="chip" :class="item.cardinality === 'single' ? 'blue' : 'pink'">{{ item.cardinality === "single" ? "one" : "many" }}</span>
     </div>
     <div v-for="p in item.policies" :key="p.policyId" class="pol">
       <b>{{ p.policyName }}</b>

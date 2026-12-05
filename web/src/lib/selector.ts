@@ -70,6 +70,14 @@ function condition(attr: string, op: string, v: AttrValue | AttrValue[] | undefi
   }
 }
 
+/** "reports to Ben Okafor" / "does not report to Ava Chen or Ben Okafor": manager ids shown as names. */
+function reportsTo(op: string, v: AttrValue | AttrValue[] | undefined, names: SelectorNames): string | null {
+  const who = (Array.isArray(v) ? v : [v]).map((id) => (id == null ? "no one" : names.employeeName(String(id)))).join(" or ");
+  if (op === "eq" || op === "in") return `reports to ${who}`;
+  if (op === "neq" || op === "notIn") return `does not report to ${who}`;
+  return null;
+}
+
 export function describeSelector(sel: Selector, names: SelectorNames): string {
   const nested = (s: Selector) => {
     const text = describeSelector(s, names);
@@ -81,11 +89,12 @@ export function describeSelector(sel: Selector, names: SelectorNames): string {
     // Say "is not a manager" / "is not CA" / "not in the … group" rather than "not (…)" where we can.
     const inner = sel.not;
     const flip: Record<string, string> = { eq: "neq", neq: "eq", in: "notIn", notIn: "in" };
-    if ("attr" in inner && flip[inner.op]) return condition(inner.attr, flip[inner.op]!, inner.value);
+    if ("attr" in inner && flip[inner.op]) return describeSelector({ attr: inner.attr, op: flip[inner.op]!, value: inner.value }, names);
     if ("group" in inner) return `not in the "${names.groupName(inner.group)}" group`;
     return `not ${nested(inner)}`;
   }
   if ("group" in sel) return `in the "${names.groupName(sel.group)}" group`;
   if ("employees" in sel) return `only ${sel.employees.map(names.employeeName).join(", ")}`;
+  if (sel.attr === "managerId") return reportsTo(sel.op, sel.value, names) ?? condition(sel.attr, sel.op, sel.value);
   return condition(sel.attr, sel.op, sel.value);
 }

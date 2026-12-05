@@ -29,7 +29,7 @@ Sign in with **`admin` / `foresight@123`**. The API checks the password and issu
 Each API start seeds a fresh in-memory sample company: **6 employees with seven years of history** (12 policy types, 45 rules), with the system date pinned to **2026-12-05** so the demo is reproducible. The seed doesn't insert rows directly. It *replays* the company's life from its founding on 2019-03-01 through the real commands, running the nightly job on every date where something changed on its own, and stamps the audit trail with the historical dates. Set `DB_PATH=foresight.db` to persist data and `CLOCK=YYYY-MM-DD` to change the start date.
 
 ```bash
-npm test          # 73 API tests (drift fuzz test, forecast check, seeded history, schedules/parental/clock-in, auth, lockout, per-IP throttling, unlock) + 19 UI tests (audit wording, readable change details)
+npm test          # 73 API tests (drift fuzz test, forecast check, seeded history, schedules/parental/clock-in, auth, lockout, per-IP throttling, unlock) + 27 UI tests (audit wording, readable change details, rule builder)
 npm run typecheck # tsc for the API, vue-tsc for the UI
 npm run build     # production build of the UI into web/dist
 ```
@@ -57,6 +57,7 @@ Rules arrive in waves as the company grows. R-005 (Tenured PTO) was edited from 
 | Manual override | Dev (contractor) matches "contractors paid monthly", but a manual override pays him weekly. |
 | History | People → Carla → **Policies as of** `2025-03-01` (contractor: no PTO, no Google) vs today. Audit log goes back to 2019: Ben's Tenured PTO was caused by rule R-005 v2, and the nightly job removed the home-office stipend on 2022-04-01. |
 | Exclusion | Contractors match "everyone gets Google Workspace", and an exclude rule removes it. Another exclude rule removes the default work schedule ("contractors set their own hours"). |
+| Write a rule without JSON | Rules → New rule: pick **Country is** United Kingdom + Germany, switch the match to **any**, and add **Tenure (years) at least 2**. It reads back in English; **Preview impact** shows who gains it. **Edit as JSON** shows the selector it built. |
 | Preview an attribute change | People → Carla → *Change attributes…* → `state = CA` → **Preview** |
 | Onboarding preview | Onboard → **Preview policies**. Shows every policy and its reason before the employee exists, plus knock-on effects (the manager may become a manager). |
 | Rule impact preview | Rules → edit any rule → **Preview impact** (who gains or loses what, plus tie warnings) |
@@ -98,7 +99,7 @@ Every basis in the brief uses the same mechanism. Location, department and emplo
 1. **Match** the rules whose window contains D and whose selector matches.
 2. **Exclude.** An `exclude` cancels `include`s of the same policy at the same or lower tier: deny wins within a tier, and a manual override can still grant.
 3. **Order** candidates by a **total order**: tier (override > rule > default), then priority (descending), then rule id (ascending).
-4. **Decide by cardinality.** `single` takes the first candidate, or the slot default, and keeps every other match in `rejected` with a reason (*"Only one Pay schedule allowed; 'Dev is always paid weekly' is a manual override, which outranks an assignment rule"*). `multi` takes the union and records the deciding rule plus `alsoGrantedBy`.
+4. **Decide by cardinality.** `single` takes the first candidate (or the slot default) and keeps every other match in `rejected` with a reason (*"Only one Pay schedule allowed; … a manual override outranks an assignment rule"*). `multi` takes the union, recording the deciding rule and `alsoGrantedBy`.
 
 Because the order is total, results don't depend on load order (tested). A tie settled by rule id is flagged `tieBroken`, and saving a rule that creates a real tie returns a warning.
 
@@ -141,29 +142,30 @@ flowchart LR
 
 1. **Command.** Validate, then split Carla's attribute version at the effective date. History before it is never rewritten.
 2. **Change log.** Append `{actor, entity, before, after, effective_date}`.
-3. **Scope.** Work out who could be affected, by static analysis of the rules:
-   - an attribute change: the employee, if some rule reads a changed key (a `managerId` change adds the old and new manager)
-   - a group change: the member, if some rule references the group
-   - a rule edit: its `employees` list if the selector is bounded by one, otherwise everyone
-4. **Reconcile.** Resolve the scope as of today, diff against `assignments`, apply `added` / `removed` / `reattributed`, and log each as an `assignment_event` linked to the change.
-5. **Return the diff.** Downstream systems would receive the same events through an outbox.
+3. **Scope.** Static analysis of the rules finds who could be affected: the employee if a rule reads a changed key (plus the old and new manager for `managerId`), the member if a rule uses the group, and for a rule edit its `employees` list, or else everyone.
+4. **Reconcile.** Resolve the scope as of today, diff against `assignments`, apply `added` / `removed` / `reattributed`, log each as an `assignment_event` linked to the change, and return the diff (downstream systems would get the same events through an outbox).
 
 **Time-driven changes** (tenure thresholds, future-dated edits, rule windows) need no bookkeeping: the **nightly job** advances the clock and recomputes. In the demo, **Fast-forward** stands in for days passing.
 
-**Why it stays correct.** `reconcile()` is an idempotent recompute-and-diff, so scoping is only an optimisation: a full sweep repairs any drift, and a fuzz test checks that 60 random scoped changes leave it nothing to fix.
-
-**Previews** (`?dryRun=true`) run the real command in a rolled-back transaction, so preview and commit can't disagree.
+**Why it stays correct.** `reconcile()` is an idempotent recompute-and-diff, so scoping is only an optimisation: a full sweep repairs any drift, and a fuzz test checks that 60 random scoped changes leave it nothing to fix. **Previews** (`?dryRun=true`) run the real command in a rolled-back transaction, so preview and commit can't disagree.
 
 ### Admin UX
 
-- **Setup.** Rules read as English and are listed per slot in precedence order, so the list *is* the conflict policy. Every save previews its impact ("adds AWS to 4 people, removes it from 1") and warns about real ties.
-- **Onboarding.** Before the employee exists, the hire form shows every policy they'll get and why, plus knock-on effects (their manager now needs manager training).
-- **Attribute changes.** A relocation, department or manager change shows the policies gained and lost on the effective date before it's saved.
+- **Writing rules.** A form builds the condition (*all* or *any* of rows like `Tenure at least 2 years`) from known values, groups and people, with a live English preview. JSON is an advanced toggle.
+- **Precedence you can see.** Rules are listed per slot in precedence order, so the list *is* the conflict policy. Every save previews its impact ("adds AWS to 4 people, removes it from 1") and warns about real ties.
+- **Onboarding and attribute changes.** Before a hire is saved, the form shows every policy they'll get and why, plus knock-on effects (their manager now needs manager training). A relocation or department change shows what's gained and lost on its effective date before saving.
 - **Explainability.** Each policy shows its deciding rule, and "matched but did not apply" answers "why *not* X?".
+
+### Initial setup (steps 3–4 built; 1–2 seeded here)
+
+1. **Catalogue.** Enable policy types from templates, each with its cardinality and a default where everyone needs one (pay schedule).
+2. **People.** Import employees from the HRIS or a CSV; add groups for what the data lacks (on-call).
+3. **Rules, broad to narrow.** Company-wide rules first, then exceptions as higher-priority rules, exclusions or overrides, each previewed.
+4. **Review, then go live.** Spot-check profiles, the Rules page and upcoming changes before syncing to payroll and IT. Next: a coverage check ("3 people have no holiday calendar").
 
 ### Auditability: "why does X have Y as of Z?"
 
-`GET /api/employees/:id/explain?date=Z` re-derives the answer from the effective-dated inputs. It returns the facts used, the deciding rule version in English, the rejected alternatives with reasons, and the event history: what changed, when, caused by which change, made by whom. Rules are immutable versions, and `change_log` keeps before and after for every input change.
+`GET /api/employees/:id/explain?date=Z` re-derives the answer from the effective-dated inputs: the facts used, the deciding rule version in English, rejected alternatives with reasons, and the event history (what changed, when, caused by which change, by whom). Rule versions are immutable; `change_log` keeps before and after for every input change.
 
 ## 3. LLD
 
@@ -201,16 +203,13 @@ POST   /api/employees {id, name, hireDate, attributes} → write result
 PATCH  /api/employees/:id {effectiveDate, changes} → write result
 POST   /api/rules {name, policyId, selector, priority, …} → write result
 PATCH  /api/rules/:id {any subset} → new version + write result
-DELETE /api/rules/:id → write result
 POST   /api/groups/:id/members {employeeId, effectiveDate} → write result
-DELETE /api/groups/:id/members/:employeeId?date= → write result
-GET    /api/audit/changes?entityId= → change log
 GET    /api/audit/assignments?changeId= → events with their cause
 POST   /api/admin/clock {date} → nightly job for that date
 POST   /api/admin/reconcile → full sweep (any diff = drift)
 ```
 
-**Auth.** `POST /api/auth/login` returns a Bearer token valid for 60 minutes, which every other route requires. The signed-in user is the actor recorded on every change. Sign-in is protected by a per-account lockout and a per-IP throttle ([Appendix B](docs/appendix.md#b-authentication-and-sign-in-protection)). The code layout is in [Appendix C](docs/appendix.md#c-code-layout-and-extension-points).
+**Auth.** Every route except sign-in needs a 60-minute Bearer token, and the signed-in user is the actor on every change ([Appendix B](docs/appendix.md#b-authentication-and-sign-in-protection)). Code layout and extension points: [Appendix C](docs/appendix.md#c-code-layout-and-extension-points).
 
 ## 4. Architecture choices and trade-offs
 
@@ -223,6 +222,6 @@ POST   /api/admin/reconcile → full sweep (any diff = drift)
 
 ### Known limitations
 
-- **Bitemporality.** Resolution uses current knowledge. Filtering inputs by `recorded_at` would answer "what did we *think* on date Z?"; today the event history answers it for anything that was materialised.
+- **Bitemporality.** Resolution uses current knowledge; filtering inputs by `recorded_at` would answer "what did we *think* on date Z?".
 - **Future changes overwrite.** An attribute change overrides a different future-scheduled change to the same key.
-- **Out of scope:** a form-based selector builder (the UI takes JSON), policy configuration, manager as an assignment (it's an attribute here), multi-tenancy, async reconciliation, and auth beyond the basics. Details are in [Appendix D](docs/appendix.md#d-trade-offs-and-limitations-in-full).
+- **Out of scope:** policy configuration and employee import (setup steps 1 and 2), manager as an assignment (it's an attribute here), multi-tenancy, async reconciliation, and auth beyond the basics. Details are in [Appendix D](docs/appendix.md#d-trade-offs-and-limitations-in-full).

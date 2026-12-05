@@ -1,27 +1,31 @@
 <script setup lang="ts">
-/** Create a rule, or edit one (saved as a new version). "Preview impact" runs the real write in a rolled-back transaction. */
+/**
+ * Create a rule, or edit one (saved as a new version). "Preview impact" runs the real write in a rolled-back transaction.
+ * Who it applies to is built with a form (RuleConditions); raw selector JSON is an advanced toggle, and a rule the form
+ * can't show (nested AND/OR) opens straight in JSON.
+ */
 import { api } from "@/api/client";
-import type { PolicyType, PresentedDiff, Rule, RuleInput } from "@/api/types";
+import type { Group, PolicyType, PresentedDiff, Rule, RuleInput, Selector } from "@/api/types";
 import AppIcon from "@/components/AppIcon.vue";
 import DiffList from "@/components/DiffList.vue";
 import { toast } from "@/composables/useToast";
 import { fmtDate } from "@/lib/format";
-import { dataChanged, store } from "@/stores/app";
-import { reactive, ref, watch } from "vue";
+import { EVERYONE, fromSelector, problems, toSelector, type Builder } from "@/lib/ruleBuilder";
+import { describeSelector } from "@/lib/selector";
+import { dataChanged, nameOf, store } from "@/stores/app";
+import { computed, reactive, ref, watch } from "vue";
+import RuleConditions from "./RuleConditions.vue";
 
 const props = defineProps<{ types: PolicyType[]; editing: Rule | null }>();
 const emit = defineEmits<{ done: [] }>();
 
-const EXAMPLE_SELECTOR = JSON.stringify(
-  {
-    all: [
-      { attr: "department", op: "eq", value: "Engineering" },
-      { attr: "tenureYears", op: "gte", value: 2 },
-    ],
-  },
-  null,
-  2,
-);
+const EXAMPLE: Selector = {
+  all: [
+    { attr: "department", op: "eq", value: "Engineering" },
+    { attr: "tenureYears", op: "gte", value: 2 },
+  ],
+};
+const EXAMPLE_SELECTOR = JSON.stringify(EXAMPLE, null, 2);
 const blank = () => ({
   name: "Senior engineers get AWS",
   policyId: "app.aws",
@@ -34,6 +38,52 @@ const blank = () => ({
 });
 const form = reactive(blank());
 
+/** "form": the condition builder is the source of truth. "json": the textarea is. */
+const mode = ref<"form" | "json">("form");
+const builder = ref<Builder>(fromSelector(EXAMPLE) ?? EVERYONE);
+/** Shown when a rule opened in JSON because the form can't show its condition. */
+const jsonOnly = ref(false);
+
+const groups = ref<Group[]>([]);
+watch(
+  () => store.version,
+  async () => (groups.value = await api.groups.list(store.clock)),
+  { immediate: true },
+);
+const names = { employeeName: nameOf, groupName: (id: string) => groups.value.find((g) => g.id === id)?.name ?? id };
+
+function parseJson(): Selector | null {
+  try {
+    return JSON.parse(form.selector) as Selector;
+  } catch {
+    return null;
+  }
+}
+/** The condition in plain English, as the Rules list and profiles will show it. */
+const readsAs = computed(() => {
+  const sel = mode.value === "form" ? toSelector(builder.value) : parseJson();
+  if (!sel) return null;
+  try {
+    return describeSelector(sel, names);
+  } catch {
+    return null;
+  }
+});
+
+function toJson() {
+  form.selector = JSON.stringify(toSelector(builder.value), null, 2);
+  mode.value = "json";
+}
+function toForm() {
+  const sel = parseJson();
+  if (!sel) return toast("Invalid selector", "The selector is not valid JSON.");
+  const b = fromSelector(sel);
+  if (!b) return toast("Can't show this in the form", "It uses nested all/any groups or an operator the form doesn't offer. Keep editing it as JSON.");
+  builder.value = b;
+  jsonOnly.value = false;
+  mode.value = "form";
+}
+
 /** Result panel under the buttons: a preview or what a save did. */
 const outcome = ref<{ kind: "preview" | "saved"; date?: string; summary: string; warnings: string[]; diff: PresentedDiff } | null>(null);
 
@@ -44,7 +94,13 @@ watch(
   (r) => {
     if (!keepOutcome) outcome.value = null;
     keepOutcome = false;
-    if (!r) return Object.assign(form, blank());
+    if (!r) {
+      Object.assign(form, blank());
+      builder.value = fromSelector(EXAMPLE) ?? EVERYONE;
+      mode.value = "form";
+      jsonOnly.value = false;
+      return;
+    }
     Object.assign(form, {
       name: r.name,
       policyId: r.policyId,
@@ -55,16 +111,29 @@ watch(
       effectiveTo: r.effectiveTo ?? "",
       selector: JSON.stringify(r.selector, null, 2),
     });
+    const b = fromSelector(r.selector);
+    if (b) builder.value = b;
+    mode.value = b ? "form" : "json";
+    jsonOnly.value = !b;
   },
 );
 
 function body(): RuleInput | null {
   let selector: RuleInput["selector"];
-  try {
-    selector = JSON.parse(form.selector);
-  } catch {
-    toast("Invalid selector", "The selector is not valid JSON.");
-    return null;
+  if (mode.value === "form") {
+    const missing = problems(builder.value);
+    if (missing.length) {
+      toast("Finish the conditions", missing.join(" "));
+      return null;
+    }
+    selector = toSelector(builder.value);
+  } else {
+    const parsed = parseJson();
+    if (!parsed) {
+      toast("Invalid selector", "The selector is not valid JSON.");
+      return null;
+    }
+    selector = parsed;
   }
   return {
     name: form.name,
@@ -128,7 +197,19 @@ async function onSave() {
         <label class="field"><span>Effective from</span><input v-model="form.effectiveFrom" class="f" type="date" /></label>
         <label class="field"><span>Until (optional)</span><input v-model="form.effectiveTo" class="f" type="date" /></label>
       </div>
-      <label class="field"><span>Applies to (selector JSON)</span><textarea v-model="form.selector" class="f" rows="7" /></label>
+      <div class="field">
+        <div class="applies-h">
+          <span>{{ form.effect === "exclude" ? "Removes it from" : "Applies to" }}</span>
+          <button v-if="mode === 'form'" class="linkish" @click="toJson">Edit as JSON</button>
+          <button v-else class="linkish" @click="toForm">Back to the form</button>
+        </div>
+        <RuleConditions v-if="mode === 'form'" v-model="builder" :groups="groups" />
+        <template v-else>
+          <div v-if="jsonOnly" class="muted" style="font-size: 11.5px">This condition uses nesting the form can't show, so it's edited as JSON.</div>
+          <textarea v-model="form.selector" class="f mono" rows="8" aria-label="Selector JSON" spellcheck="false" />
+        </template>
+        <div v-if="readsAs" class="reads" data-testid="reads-as">Reads as: <q>{{ readsAs }}</q></div>
+      </div>
       <div class="row">
         <button class="btn" @click="onPreview"><AppIcon name="eye" :size="15" />Preview impact</button>
         <button class="btn red" @click="onSave"><AppIcon name="check" :size="15" />Save rule</button>
@@ -144,3 +225,11 @@ async function onSave() {
     </div>
   </div>
 </template>
+
+<style scoped>
+.applies-h { display: flex; justify-content: space-between; align-items: baseline; font-size: 11.5px; color: var(--muted); }
+.linkish { border: 0; background: none; padding: 0; color: var(--blue); cursor: pointer; font-size: 11.5px; }
+.linkish:hover { text-decoration: underline; }
+.reads { font-size: 12px; color: var(--ink-2); background: var(--row); border: 1px dashed var(--line-2); border-radius: var(--r-sm); padding: 7px 10px; }
+textarea.mono { font-size: 12px; }
+</style>

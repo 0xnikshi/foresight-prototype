@@ -103,7 +103,7 @@ src/db/         schema, connection (+ withRollback), repo (bulk snapshot loading
 src/services/   commands (write path + previews), reconciler, forecast (upcoming changes), auth
 src/api/        Hono routes, presenters, client IP resolution
 test/           resolver unit tests, reconciliation integration + fuzz tests, auth tests
-web/src/        Vue UI: api/ (typed client) · stores/ · lib/ (pure, unit-tested audit wording)
+web/src/        Vue UI: api/ (typed client) · stores/ · lib/ (pure, unit-tested: audit wording, rule builder ⇄ selector JSON)
                 · components/ · views/ (one folder per page); Vite proxies /api → :5000
 ```
 
@@ -132,8 +132,8 @@ The longer version of README §4.
 - **Bitemporality.** Inputs are effective-dated (valid time). Rule edits are versioned, and the change log keeps before and after, but resolution always uses the *current* knowledge. Adding `recorded_at` filtering to all input tables would answer "what did we *think* on date Z?". Today, the `assignment_events` history answers that for anything that was materialised. Example from the sample data: R-005 changed from 3 to 2 years in 2023, so viewing Ben *as of* mid-2022 applies the 2-year version and shows Tenured PTO, while the audit trail correctly shows he got it on 2023-03-01.
 - **Future changes overwrite.** An attribute change applies to every later version, so it overrides a different future-scheduled change to the same key. A production version would ask the user which to keep.
 - **Out of scope:**
-  - A form-based selector builder (the UI takes JSON).
   - Policy configuration. Policies are a read-only catalogue owned by product teams; this engine decides *who* gets them. Employees, rules and groups have full create, edit and delete in the UI.
+  - Employee import from an HRIS or CSV (setup step 2 in the README); people are hired one at a time in the UI.
   - Manager as an assignment (it's modelled as an attribute that feeds `isManager`).
   - Multi-tenancy.
   - Auth beyond the basics: roles, refresh tokens, a shared lockout store, TLS ([Appendix B](#limits-and-next-steps)).
