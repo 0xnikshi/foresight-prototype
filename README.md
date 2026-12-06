@@ -79,7 +79,7 @@ curl -H "$AUTH" -X PATCH "127.0.0.1:5000/api/employees/E-003?dryRun=true" -H 'co
 
 ---
 
-> **Design doc** (§1–§4, five pages). The [appendix](docs/appendix.md) has the full API reference, authentication, code layout and the longer trade-off notes.
+> **Design doc** (§1–§4). The [appendix](docs/appendix.md) has the full API, auth, code layout and trade-offs.
 
 ## 1. Model
 
@@ -95,12 +95,12 @@ Every basis in the brief uses the same mechanism. Location, department and emplo
 
 ### Resolution: deterministic and explainable
 
-`resolveEmployee(snapshot, catalog)` in [`resolver.ts`](src/domain/resolver.ts) is a **pure function**. Live reads, batch resolution, previews and reconciliation all use it, so the business logic exists once.
+`resolveEmployee(snapshot, catalog)` ([`resolver.ts`](src/domain/resolver.ts)) is a **pure function** shared by reads, batch resolution, previews and reconciliation, so the logic exists once.
 
 1. **Match** the rules whose window contains D and whose selector matches.
 2. **Exclude.** An `exclude` cancels `include`s of the same policy at the same or lower tier: deny wins within a tier, and a manual override can still grant.
 3. **Order** candidates by a **total order**: tier (override > rule > default), then priority (descending), then rule id (ascending).
-4. **Decide by cardinality.** `single` takes the first candidate (or the slot default) and keeps every other match in `rejected` with a reason (*"Only one Pay schedule allowed; … a manual override outranks an assignment rule"*). `multi` takes the union, recording the deciding rule and `alsoGrantedBy`.
+4. **Decide by cardinality.** `single` takes the first candidate (or the slot default) and keeps the rest in `rejected` with a reason (*"Only one Pay schedule allowed; … a manual override outranks an assignment rule"*); `multi` takes the union, recording the deciding rule and `alsoGrantedBy`.
 
 Because the order is total, results don't depend on load order (tested). A tie settled by rule id is flagged `tieBroken`, and saving a rule that creates one warns.
 
@@ -143,8 +143,8 @@ flowchart LR
 
 1. **Command.** Validate, then split Carla's attribute version at the effective date. History before it is never rewritten.
 2. **Change log.** Append `{actor, entity, before, after, effective_date}`.
-3. **Scope.** Static analysis of the rules finds who could be affected: the employee if a rule reads a changed key (plus the old and new manager for `managerId`), the member if a rule uses the group, and for a rule edit its `employees` list, or else everyone.
-4. **Reconcile.** Resolve the scope as of today, diff against `assignments`, apply `added` / `removed` / `reattributed`, log each as an `assignment_event` linked to the change, and return the diff (downstream systems would get the same events through an outbox).
+3. **Scope.** Static analysis of the rules finds who could be affected: the employee if a rule reads a changed key (plus old and new manager for `managerId`), the member if a rule uses the group, a rule's `employees` list, or else everyone.
+4. **Reconcile.** Resolve the scope as of today, diff against `assignments`, apply `added` / `removed` / `reattributed`, log each as an `assignment_event` linked to the change, and return the diff.
 
 **Time-driven changes** (tenure thresholds, future-dated edits, rule windows) need no bookkeeping: the **nightly job** advances the clock and recomputes.
 
@@ -153,8 +153,8 @@ flowchart LR
 ### Admin UX
 
 - **Writing rules.** A form builds the condition (*all* or *any* of rows like `Tenure at least 2 years`) from known values, groups and people, with a live English preview. JSON is an advanced toggle.
-- **Precedence you can see.** Rules are listed per slot in precedence order, so the list *is* the conflict policy. Every save or delete previews who gains and loses what, and warns about real ties and anyone left without a required policy on any date until it takes effect.
-- **Onboarding and attribute changes.** Before a hire is saved, the form shows every policy they'll get and why, any required slot they'd miss, now or later ("Priya will have no Holiday calendar"), and knock-on effects for others. A relocation, department or group change, or termination previews what's gained and lost, gaps included.
+- **Precedence you can see.** Rules are listed per slot in precedence order, so the list *is* the conflict policy. Every save or delete previews who gains and loses what, and warns about real ties and coverage gaps from today on.
+- **Onboarding and attribute changes.** Before a hire is saved, the form shows every policy they'll get and why, any required slot they'd miss, now or later ("Priya will have no Holiday calendar"), and knock-on effects for others. Relocations, department or group changes and terminations preview gains, losses and gaps.
 - **Explainability.** Each policy shows its deciding rule, and "matched but did not apply" answers "why *not* X?".
 
 ### Initial setup (steps 3–4 built; 1–2 seeded here)
@@ -190,7 +190,7 @@ assignment_events  id, as_of, employee_id, policy_type_id, policy_id,
                    action, rule_id/version, change_id → change_log
 ```
 
-Effective ranges are half-open `[from, to)`. `employee_versions` holds full snapshots, indexed on `managerId` for org-chart lookups. `rule_versions` are immutable. `assignments` is the materialised "today", indexed on `policy_id` for reverse lookups. `change_log` and `assignment_events` are append-only. The resolver enforces single-slot cardinality; Postgres would add a partial unique index on `(employee_id, policy_type_id)` for single slots. The auth tables are in [Appendix B](docs/appendix.md#b-authentication-and-sign-in-protection).
+Ranges are half-open `[from, to)`. `employee_versions` holds full snapshots (indexed on `managerId`); `rule_versions` are immutable; `assignments` is the materialised "today" (indexed on `policy_id` for reverse lookups); `change_log` and `assignment_events` are append-only. The resolver enforces single-slot cardinality; Postgres would add a partial unique index on `(employee_id, policy_type_id)` for single slots.
 
 ### API
 
@@ -225,4 +225,4 @@ POST   /api/admin/reconcile → full sweep (any diff = drift)
 
 - **Bitemporality.** Resolution uses current knowledge; filtering inputs by `recorded_at` would answer "what did we *think* on date Z?".
 - **Future changes overwrite.** An attribute change overrides a different future-scheduled change to the same key.
-- **Out of scope:** policy configuration and employee import (setup steps 1 and 2), manager as an assignment (it's an attribute here), multi-tenancy, async reconciliation, and auth beyond the basics. Details are in [Appendix D](docs/appendix.md#d-trade-offs-and-limitations-in-full).
+- **Out of scope:** policy configuration and employee import (setup steps 1–2), manager as an assignment (an attribute here), multi-tenancy, async reconciliation and auth beyond the basics ([Appendix D](docs/appendix.md#d-trade-offs-and-limitations-in-full)).
