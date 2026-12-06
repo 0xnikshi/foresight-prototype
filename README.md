@@ -18,7 +18,7 @@
 <p align="center">
   <b>Author:</b> Nikhil Shinde<br>
   <b>Demo video:</b> <a href="https://drive.google.com/file/d/1ksmmWOBZyqxF7PWjdRkPc6jwokhr5HJ5/view?usp=sharing">3-minute overview</a> · <a href="https://drive.google.com/file/d/1buUHh_WhsSZTMdLtdif3P7diF9Sw9PgI/view?usp=sharing">full walkthrough (7 min)</a><br>
-  <b>Development recording:</b> <i>link to be added</i>
+  <b>Development recording:</b> <a href="https://drive.google.com/file/d/1INRAlJUyDTIzeACiy0umIsmU5FTz87cf/view?usp=sharing">replay of the full AI-assisted session (4.5 min)</a>
 </p>
 
 <p align="center">
