@@ -38,7 +38,8 @@ export interface ChangeCoverage {
   /** Gaps the change fixes, from the first date it fixes them, e.g. writing the first India holiday-calendar rule. */
   resolved: (CoverageEntry & { from: ISODate })[];
 }
-type Entries = Pick<Coverage, "gaps" | "excluded">;
+/** Gaps and exclusions on a date; `employeeIds`, when given, is everyone checked (employed and in scope). */
+type Entries = Pick<Coverage, "gaps" | "excluded"> & { employeeIds?: string[] };
 
 /** Coverage on one date, before and after a change. */
 export interface CoverageCheck {
@@ -50,7 +51,7 @@ export interface CoverageCheck {
 const keyOf = (e: CoverageEntry) => `${e.employeeId}\u0000${e.policyTypeId}`;
 
 /** One entry per unbroken span of dates a person is missing a slot after the change (it can close and reopen). */
-function spans(checks: CoverageCheck[], kind: keyof Entries): ChangedCoverageEntry[] {
+function spans(checks: CoverageCheck[], kind: "gaps" | "excluded"): ChangedCoverageEntry[] {
   const out: ChangedCoverageEntry[] = [];
   const open = new Map<string, ChangedCoverageEntry>();
   for (const { date, before, after } of checks) {
@@ -79,7 +80,10 @@ export function compareCoverage(checks: CoverageCheck[]): ChangeCoverage {
   const resolved = new Map<string, ChangeCoverage["resolved"][number]>();
   for (const { date, before, after } of checks) {
     const stillMissing = new Set(after.gaps.map(keyOf));
-    for (const g of before.gaps) if (!stillMissing.has(keyOf(g)) && !resolved.has(keyOf(g))) resolved.set(keyOf(g), { ...g, from: date });
+    // Someone who has left isn't "now covered": their gap just stops being checked (e.g. a termination preview).
+    const employed = after.employeeIds && new Set(after.employeeIds);
+    for (const g of before.gaps)
+      if (!stillMissing.has(keyOf(g)) && !resolved.has(keyOf(g)) && (!employed || employed.has(g.employeeId))) resolved.set(keyOf(g), { ...g, from: date });
   }
   return { gaps: spans(checks, "gaps"), excluded: spans(checks, "excluded"), resolved: [...resolved.values()] };
 }
@@ -114,7 +118,7 @@ export function coverageOf(r: EmployeeResolution, required: Set<string>, employe
 }
 
 /** `coverageOf` for everyone in `scope` employed on `date`. */
-export function coverageIn(db: DB, date: ISODate, scope: Scope): Entries & { employees: number } {
+export function coverageIn(db: DB, date: ISODate, scope: Scope): Required<Entries> & { employees: number } {
   const required = requiredTypeIds(db);
   const resolutions = resolveMany(db, date, scope);
   const names = new Map((db.prepare(`SELECT id, name FROM employees`).all() as { id: string; name: string }[]).map((e) => [e.id, e.name]));
@@ -125,10 +129,11 @@ export function coverageIn(db: DB, date: ISODate, scope: Scope): Entries & { emp
     gaps.push(...c.gaps);
     excluded.push(...c.excluded);
   }
-  return { employees: resolutions.length, gaps, excluded };
+  return { employees: resolutions.length, employeeIds: resolutions.map((r) => r.employeeId), gaps, excluded };
 }
 
 export function coverage(db: DB, date: ISODate): Coverage {
   const required = getPolicyTypes(db).filter((t) => t.required);
-  return { date, ...coverageIn(db, date, "all"), requiredTypes: required.map((t) => ({ id: t.id, name: t.name })) };
+  const { employees, gaps, excluded } = coverageIn(db, date, "all");
+  return { date, employees, requiredTypes: required.map((t) => ({ id: t.id, name: t.name })), gaps, excluded };
 }

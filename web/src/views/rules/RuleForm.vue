@@ -8,9 +8,9 @@ import { api } from "@/api/client";
 import type { CoveragePreview, Group, PolicyType, PresentedDiff, Rule, RuleInput, Selector } from "@/api/types";
 import AppIcon from "@/components/AppIcon.vue";
 import DiffList from "@/components/DiffList.vue";
-import { confirm } from "@/composables/useConfirm";
+import { confirmGaps } from "@/composables/useConfirm";
+import CoverageNotes from "@/components/CoverageNotes.vue";
 import { toast } from "@/composables/useToast";
-import { peopleMissing, peopleResolved } from "@/lib/coverage";
 import { fmtDate } from "@/lib/format";
 import { EVERYONE, fromSelector, problems, toSelector, type Builder } from "@/lib/ruleBuilder";
 import { describeSelector } from "@/lib/selector";
@@ -96,14 +96,8 @@ const outcome = ref<{
   coverage?: CoveragePreview["coverage"];
 } | null>(null);
 
-/** Company-wide coverage in a preview: who this rule change would leave without a required policy, and whose gap it fixes. */
-// Rule previews check every date from today until the change takes effect, so a gap may carry its own dates.
-const gapsOf = (p: Pick<CoveragePreview, "coverage" | "date"> | undefined, isNew: boolean) =>
-  p ? peopleMissing(p.coverage.gaps.filter((g) => g.isNew === isNew), p.date) : [];
+/** Company-wide coverage in a preview, shown by CoverageNotes (gaps may carry dates: previews check from today on). */
 const shown = computed(() => (outcome.value?.coverage ? { coverage: outcome.value.coverage, date: outcome.value.date! } : undefined));
-const newGaps = computed(() => gapsOf(shown.value, true));
-const oldGaps = computed(() => gapsOf(shown.value, false));
-const fixed = computed(() => (shown.value ? peopleResolved(shown.value.coverage.resolved, shown.value.date) : []));
 
 /** Set by a save so the "Saved." panel survives the form resetting. */
 let keepOutcome = false;
@@ -179,16 +173,9 @@ async function onSave() {
   if (!b) return;
   // Re-check the rule as it is now; only ask when this change itself would leave someone without a required policy.
   const p = await previewOf(b);
-  const missing = gapsOf(p, true);
-  if (missing.length) {
+  if (p.coverage.gaps.some((g) => g.isNew)) {
     outcome.value = { kind: "preview", date: p.date, summary: p.diff.summary, warnings: p.warnings, diff: p.diff, coverage: p.coverage };
-    const ok = await confirm({
-      title: "Leave people without a required policy?",
-      message: `After this change, ${missing.join("; ")}.`,
-      note: "Everyone needs one. The dashboard's Coverage card flags it until a rule or default covers them.",
-      confirmLabel: "Save anyway",
-    });
-    if (!ok) return;
+    if (!(await confirmGaps(p, "Save anyway"))) return;
   }
   const r = props.editing ? await api.rules.update(props.editing.id, b) : await api.rules.create(b);
   toast(props.editing ? `${props.editing.id} saved` : "Rule created", `Today: ${r.assignments.summary}`, r.assignments);
@@ -253,14 +240,7 @@ async function onSave() {
         </div>
         <div v-else style="margin: 4px 0 8px"><b style="font-weight: 500">Saved.</b> <span class="muted">Today: {{ outcome.summary }}</span></div>
         <div v-for="(w, i) in outcome.warnings" :key="i" class="warn">⚠ {{ w }}</div>
-        <template v-if="outcome.kind === 'preview'">
-          <div v-if="newGaps.length" class="warn cov" data-testid="rule-coverage-warning">
-            <b>⚠ After this change:</b>
-            <div v-for="s in newGaps" :key="s">{{ s }}.</div>
-          </div>
-          <div v-for="s in fixed" :key="s" class="cov-fixed" data-testid="rule-coverage-fixed">✓ {{ s }}.</div>
-          <div v-if="oldGaps.length" class="muted cov-note">Already missing before this change: {{ oldGaps.join("; ") }}.</div>
-        </template>
+        <CoverageNotes v-if="outcome.kind === 'preview' && shown" :preview="shown" />
         <DiffList :diff="outcome.diff" show-who />
       </div>
     </div>
@@ -273,7 +253,4 @@ async function onSave() {
 .linkish:hover { text-decoration: underline; }
 .reads { font-size: 12px; color: var(--ink-2); background: var(--row); border: 1px dashed var(--line-2); border-radius: var(--r-sm); padding: 7px 10px; }
 textarea.mono { font-size: 12px; }
-.cov { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
-.cov-fixed { color: var(--green); font-size: 12.5px; margin: 6px 0; }
-.cov-note { font-size: 12px; margin: 6px 0; }
 </style>

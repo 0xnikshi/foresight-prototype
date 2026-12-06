@@ -4,9 +4,8 @@ import { api } from "@/api/client";
 import type { PolicyType, Rule } from "@/api/types";
 import AppIcon from "@/components/AppIcon.vue";
 import PolicyTile from "@/components/PolicyTile.vue";
-import { confirm } from "@/composables/useConfirm";
+import { confirm, GAP_NOTE, newGapSentences } from "@/composables/useConfirm";
 import { toast } from "@/composables/useToast";
-import { peopleMissing } from "@/lib/coverage";
 import { dataChanged, store } from "@/stores/app";
 import { ref, watch } from "vue";
 import RuleForm from "./RuleForm.vue";
@@ -29,10 +28,10 @@ const windowed = (r: Rule) => !!r.effectiveTo || r.effectiveFrom > store.clock;
 async function remove(r: Rule) {
   const p = await api.rules.previewDelete(r.id);
   // Name anyone the delete would leave without a required policy (e.g. deleting the US holiday calendar rule).
-  const missing = peopleMissing(p.coverage.gaps.filter((g) => g.isNew), p.date);
+  const missing = newGapSentences(p);
   const ok = await confirm({
     title: `Delete ${r.id}?`,
-    message: missing.length ? `⚠ After this, ${missing.join("; ")}. The dashboard's Coverage card flags it until a rule or default covers them.` : undefined,
+    message: missing.length ? `⚠ After this, ${missing.join("; ")}. ${GAP_NOTE}` : undefined,
     note: `Impact today: ${p.diff.summary}`,
     diff: p.diff,
     confirmLabel: missing.length ? "Delete anyway" : "Delete rule",

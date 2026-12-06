@@ -19,7 +19,6 @@ import type {
   ISODate,
   Person,
   PolicyType,
-  Preview,
   Rule,
   RuleInput,
   Stats,
@@ -112,7 +111,7 @@ export const api = {
     previewUpdate: (id: string, body: UpdateInput) => request<CoveragePreview>(`/employees/${id}?dryRun=true`, { method: "PATCH", body }),
     update: (id: string, body: UpdateInput) => request<CommandResult>(`/employees/${id}`, { method: "PATCH", body }),
     previewTerminate: (id: string, terminationDate: ISODate) =>
-      request<Preview>(`/employees/${id}/terminate?dryRun=true`, { method: "POST", body: { terminationDate } }),
+      request<CoveragePreview>(`/employees/${id}/terminate?dryRun=true`, { method: "POST", body: { terminationDate } }),
     terminate: (id: string, terminationDate: ISODate) => request<CommandResult>(`/employees/${id}/terminate`, { method: "POST", body: { terminationDate } }),
   },
 
@@ -131,10 +130,10 @@ export const api = {
     create: (body: { id: string; name: string }) => request<CommandResult>("/groups", { method: "POST", body }),
     rename: (id: string, name: string) => request<CommandResult>(`/groups/${id}`, { method: "PATCH", body: { name } }),
     delete: (id: string) => request<CommandResult>(`/groups/${id}`, { method: "DELETE" }),
-    previewAddMember: (id: string, body: MemberInput) => request<Preview>(`/groups/${id}/members?dryRun=true`, { method: "POST", body }),
+    previewAddMember: (id: string, body: MemberInput) => request<CoveragePreview>(`/groups/${id}/members?dryRun=true`, { method: "POST", body }),
     addMember: (id: string, body: MemberInput) => request<CommandResult>(`/groups/${id}/members`, { method: "POST", body }),
     previewRemoveMember: (id: string, employeeId: string, date: ISODate) =>
-      request<Preview>(`/groups/${id}/members/${employeeId}${qs({ date, dryRun: true })}`, { method: "DELETE" }),
+      request<CoveragePreview>(`/groups/${id}/members/${employeeId}${qs({ date, dryRun: true })}`, { method: "DELETE" }),
     removeMember: (id: string, employeeId: string, date: ISODate) =>
       request<CommandResult>(`/groups/${id}/members/${employeeId}${qs({ date })}`, { method: "DELETE" }),
   },

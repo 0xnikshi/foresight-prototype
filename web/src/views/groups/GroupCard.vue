@@ -1,12 +1,13 @@
 <script setup lang="ts">
 /** One group: the rules that use it, current and scheduled members, add-member with preview, rename and delete. */
 import { api, type MemberInput } from "@/api/client";
-import type { Group, Preview } from "@/api/types";
+import type { CoveragePreview, Group } from "@/api/types";
 import AppIcon from "@/components/AppIcon.vue";
 import BaseDialog from "@/components/BaseDialog.vue";
+import CoverageNotes from "@/components/CoverageNotes.vue";
 import DiffList from "@/components/DiffList.vue";
 import PersonAvatar from "@/components/PersonAvatar.vue";
-import { confirm } from "@/composables/useConfirm";
+import { confirm, confirmGaps } from "@/composables/useConfirm";
 import { toast } from "@/composables/useToast";
 import { fmtDate, plural } from "@/lib/format";
 import { dataChanged, nameOf, policyName, store } from "@/stores/app";
@@ -18,7 +19,7 @@ const g = computed(() => props.group);
 
 const who = ref("");
 const when = ref(store.clock);
-const preview = ref<Preview | null>(null);
+const preview = ref<CoveragePreview | null>(null);
 watch([who, when], () => (preview.value = null));
 
 const candidates = computed(() => {
@@ -42,6 +43,12 @@ async function onPreview() {
 async function onAdd() {
   const b = body();
   if (!b) return;
+  // Re-check as it is now; only ask when joining would itself leave someone without a required policy.
+  const p = await api.groups.previewAddMember(g.value.id, b);
+  if (p.coverage.gaps.some((x) => x.isNew)) {
+    preview.value = p;
+    if (!(await confirmGaps(p, "Add anyway"))) return;
+  }
   const r = await api.groups.addMember(g.value.id, b);
   toast(
     `${nameOf(b.employeeId)} added to ${g.value.name}`,
@@ -129,6 +136,7 @@ const removing = ref<string | null>(null);
       </div>
       <div v-if="preview">
         <div class="muted" style="margin-bottom: 6px">If added, on <b>{{ fmtDate(preview.date) }}</b>:</div>
+        <CoverageNotes :preview="preview" />
         <DiffList :diff="preview.diff" show-who />
         <div v-if="!g.rules.length" class="muted" style="margin-top: 6px">No rule targets this group, so membership changes nothing yet.</div>
       </div>

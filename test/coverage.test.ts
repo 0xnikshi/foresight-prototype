@@ -363,3 +363,63 @@ describe("rule previews check every date until the change takes effect, not just
     expect(body.coverage.gaps.every((g) => g.from === TODAY && g.until === "2027-06-01")).toBe(true);
   });
 });
+
+describe("group membership and termination previews check coverage from today until the change takes effect", () => {
+  const spans = (entries: { employeeId: string; policyTypeId: string; isNew: boolean; from: string; until: string | null }[]) =>
+    entries.map((e) => `${e.employeeId}:${e.policyTypeId}:${e.isNew ? "new" : "old"}:${e.from}→${e.until ?? "…"}`);
+  const resolvedOf = (p: cmd.CoveragePreview) => p.coverage.resolved.map((r) => `${r.employeeId}:${r.policyTypeId}:${r.from}`);
+  /** Priya, in India, gets her holiday calendar only through the on-call group. */
+  const priyaCoveredByOnCall = (joined = true) => {
+    hirePriya();
+    rule("On-call follows Indian holidays", "hol.in", { group: "oncall" });
+    if (joined) cmd.addGroupMember(db, "oncall", "E-007", TODAY, "t");
+  };
+
+  it("removing someone from a group that gave them a required policy flags the gap from that date, and saves nothing", () => {
+    priyaCoveredByOnCall();
+    const p = cmd.previewRemoveMember(db, "oncall", "E-007", "2027-02-01", "t");
+    expect(p.date).toBe("2027-02-01");
+    expect(spans(p.coverage.gaps)).toEqual(["E-007:holiday_calendar:new:2027-02-01→…"]);
+    expect(gapsOf("2027-02-01")).toEqual([]); // still a member
+  });
+
+  it("adding someone to that group on a later date: their gap stays until then, and is resolved from that date", () => {
+    priyaCoveredByOnCall(false);
+    const p = cmd.previewAddMember(db, "oncall", "E-007", "2027-01-01", "t");
+    expect(spans(p.coverage.gaps)).toEqual([`E-007:holiday_calendar:old:${TODAY}→2027-01-01`]);
+    expect(resolvedOf(p)).toEqual(["E-007:holiday_calendar:2027-01-01"]);
+  });
+
+  it("ending someone's employment can leave their manager without a policy that came with managing", () => {
+    hirePriya();
+    rule("Managers in India follow Indian holidays", "hol.in", { all: [{ attr: "country", op: "eq", value: "IN" }, { attr: "isManager", op: "eq", value: true }] });
+    cmd.hireEmployee(
+      db,
+      { id: "E-008", name: "Ravi Kumar", hireDate: TODAY, attributes: { department: "Engineering", title: "Software Engineer", country: "US", state: "CA", employmentType: "full_time", payType: "salaried", managerId: "E-007" } },
+      "t",
+    );
+    expect(gapsOf()).toEqual([]); // Priya manages Ravi, so she is covered
+    const p = cmd.previewTermination(db, "E-008", "2027-03-01", "t");
+    expect(spans(p.coverage.gaps)).toEqual(["E-007:holiday_calendar:new:2027-03-01→…"]);
+  });
+
+  it("a leaver's own gap just ends with their employment; it isn't reported as resolved", () => {
+    hirePriya();
+    const p = cmd.previewTermination(db, "E-007", "2027-01-01", "t");
+    expect(spans(p.coverage.gaps)).toEqual([`E-007:holiday_calendar:old:${TODAY}→2027-01-01`]);
+    expect(p.coverage.resolved).toEqual([]);
+  });
+
+  it("the membership and termination dry runs return the coverage", async () => {
+    priyaCoveredByOnCall();
+    const { post, del } = await signedInApi();
+    type Body = { dryRun: boolean; coverage: { gaps: { employeeId: string; isNew: boolean; from: string }[] } };
+    const removal = (await (await del("/api/groups/oncall/members/E-007?date=2027-02-01&dryRun=true")).json()) as Body;
+    expect(removal.coverage.gaps).toEqual([expect.objectContaining({ employeeId: "E-007", isNew: true, from: "2027-02-01" })]);
+    const leaving = (await (await post("/api/employees/E-007/terminate?dryRun=true", { terminationDate: "2027-02-01" })).json()) as Body;
+    expect(leaving.dryRun).toBe(true);
+    expect(leaving.coverage).toEqual({ gaps: [], excluded: [], resolved: [] });
+    const joining = (await (await post("/api/groups/oncall/members?dryRun=true", { employeeId: "E-005", effectiveDate: TODAY })).json()) as Body;
+    expect(joining.coverage.gaps).toEqual([]);
+  });
+});

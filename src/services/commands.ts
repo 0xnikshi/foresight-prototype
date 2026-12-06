@@ -416,20 +416,23 @@ export function previewHire(db: DB, input: HireInput, actor: string): Preview {
 export type CoveragePreview = Preview & { coverage: ChangeCoverage };
 
 /**
- * `preview` plus company-wide coverage before and after a rule change, checked on every date from today to the
- * latest of the rule's boundaries (old and new `effectiveFrom`/`effectiveTo`), not just on `date`. Moving
- * "US holiday calendar" to start next June leaves US staff without one until then, and an earlier end date
- * leaves them without one from that date; neither shows on the start date alone.
+ * `preview` plus coverage of `scope` before and after the change, checked on every date from today to the
+ * latest of `date` and the change's boundaries (`bounds`), not just on `date`.
+ *  - Rules: the old and new `effectiveFrom`/`effectiveTo`. Moving "US holiday calendar" to start next June
+ *    leaves US staff without one until then, and an earlier end date leaves them without one from that date;
+ *    neither shows on the start date alone.
+ *  - Group membership and termination: their effective date, so gaps that exist meanwhile are reported with
+ *    their span, and a gap the change opens is dated from when it takes effect.
  * Coverage only changes when an effective-dated input does, so today plus each `changeDates` date in the
- * window (and the edited rule's new boundaries, which exist only inside the rollback) is every state there is.
+ * window (and the change's own new boundaries, which exist only inside the rollback) is every state there is.
  */
-function previewRuleCoverage(db: DB, date: ISODate, bounds: (ISODate | null)[], mutate: () => void): CoveragePreview {
+function previewWindowCoverage(db: DB, date: ISODate, scope: Scope, bounds: (ISODate | null)[], mutate: () => void): CoveragePreview {
   const today = getClock(db);
   const known = bounds.filter((d): d is ISODate => d !== null);
   const end = [date, ...known].reduce((a, b) => (b > a ? b : a));
   const dates = [...new Set([today, ...changeDates(db, today, end).keys(), ...known.filter((d) => d > today && d <= end)])].sort();
-  const inspect = () => dates.map((d) => coverageIn(db, d, "all"));
-  const { preview: p, before, after } = previewWith(db, date, "all", mutate, inspect);
+  const inspect = () => dates.map((d) => coverageIn(db, d, scope));
+  const { preview: p, before, after } = previewWith(db, date, scope, mutate, inspect);
   return { ...p, coverage: compareCoverage(dates.map((d, i) => ({ date: d, before: before[i]!, after: after[i]! }))) };
 }
 
@@ -449,7 +452,7 @@ export function previewUpdate(db: DB, id: string, input: UpdateInput, actor: str
 // Rule previews check coverage company-wide: deleting "US holiday calendar" leaves every US employee without one.
 export function previewRuleCreate(db: DB, input: RuleInput, actor: string): CoveragePreview {
   const bounds = [input.effectiveFrom, input.effectiveTo ?? null];
-  return previewRuleCoverage(db, atLeastToday(db, input.effectiveFrom), bounds, () => void applyCreateRule(db, input, actor));
+  return previewWindowCoverage(db, atLeastToday(db, input.effectiveFrom), "all", bounds, () => void applyCreateRule(db, input, actor));
 }
 
 export function previewRuleUpdate(db: DB, id: string, patch: Partial<RuleInput>, actor: string): CoveragePreview {
@@ -458,33 +461,35 @@ export function previewRuleUpdate(db: DB, id: string, patch: Partial<RuleInput>,
   const from = patch.effectiveFrom ?? current.effectiveFrom;
   const to = patch.effectiveTo === undefined ? current.effectiveTo : patch.effectiveTo;
   const bounds = [current.effectiveFrom, current.effectiveTo, from, to];
-  return previewRuleCoverage(db, atLeastToday(db, from), bounds, () => void applyUpdateRule(db, id, patch, actor));
+  return previewWindowCoverage(db, atLeastToday(db, from), "all", bounds, () => void applyUpdateRule(db, id, patch, actor));
 }
 
 export function previewRuleDelete(db: DB, id: string, actor: string): CoveragePreview {
   const current = getRule(db, id);
   if (!current) throw new CommandError(`Rule ${id} not found`, 404);
-  return previewRuleCoverage(db, getClock(db), [current.effectiveFrom, current.effectiveTo], () => {
+  return previewWindowCoverage(db, getClock(db), "all", [current.effectiveFrom, current.effectiveTo], () => {
     applyDeleteRule(db, id, actor);
   });
 }
 
-export function previewAddMember(db: DB, groupId: string, employeeId: string, date: ISODate, actor: string): Preview {
-  return preview(db, atLeastToday(db, date), [employeeId], () => {
+// Membership and termination previews check coverage for the people the change touches, from today to its date.
+export function previewAddMember(db: DB, groupId: string, employeeId: string, date: ISODate, actor: string): CoveragePreview {
+  return previewWindowCoverage(db, atLeastToday(db, date), [employeeId], [date], () => {
     applyAddMember(db, groupId, employeeId, date, actor);
   });
 }
 
-export function previewRemoveMember(db: DB, groupId: string, employeeId: string, date: ISODate, actor: string): Preview {
-  return preview(db, atLeastToday(db, date), [employeeId], () => {
+export function previewRemoveMember(db: DB, groupId: string, employeeId: string, date: ISODate, actor: string): CoveragePreview {
+  return previewWindowCoverage(db, atLeastToday(db, date), [employeeId], [date], () => {
     applyRemoveMember(db, groupId, employeeId, date, actor);
   });
 }
 
-export function previewTermination(db: DB, id: string, date: ISODate, actor: string): Preview {
-  // The day before the end date is their last day; show what they lose from the end date (manager may lose manager-only policies too).
+export function previewTermination(db: DB, id: string, date: ISODate, actor: string): CoveragePreview {
+  // The day before the end date is their last day; show what they lose from the end date. Their manager may lose
+  // manager-only policies too, possibly a required one (coverage covers both; the leaver's own gaps simply end).
   const mgr = getEmployee(db, id)?.versions.at(-1)?.attributes.managerId;
-  return preview(db, atLeastToday(db, date), [id, ...(typeof mgr === "string" ? [mgr] : [])], () => {
+  return previewWindowCoverage(db, atLeastToday(db, date), [id, ...(typeof mgr === "string" ? [mgr] : [])], [date], () => {
     applyTermination(db, id, date, actor);
   });
 }
