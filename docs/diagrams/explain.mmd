@@ -1,0 +1,18 @@
+---
+config:
+  sequence:
+    width: 110
+    actorMargin: 24
+---
+sequenceDiagram
+  actor A as Admin or auditor
+  participant API as API
+  participant RES as Resolver
+  participant DB as SQLite
+
+  A->>API: GET …/E-006/explain?date=Z
+  API->>DB: snapshot as of Z + rules
+  API->>RES: resolveEmployee(snapshot, catalog)
+  RES-->>API: winner + losers, with reasons
+  API->>DB: assignment_events ⋈ change_log
+  API-->>A: facts · explanation · history (what, when, why, who)

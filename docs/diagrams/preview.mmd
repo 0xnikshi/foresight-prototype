@@ -1,0 +1,17 @@
+flowchart TB
+  req(["PATCH /api/employees/E-003?dryRun=true"]):::io
+  dates["Check dates: today (a hire's first day)<br/>+ every date an input takes effect<br/>up to the change's last boundary"]
+  before["Before: resolve the scope on the change's date<br/>+ coverage on every check date"]
+  subgraph tx["Rolled-back transaction"]
+    direction TB
+    run["Run the real command:<br/>same validation, writes and scoping"]
+    after["After: resolve the same scope<br/>+ coverage on every check date"]
+    run --> after
+  end
+  resp[/"diff: added · removed · reattributed<br/>coverage: gaps it opens or fixes, with from / until<br/>warnings: e.g. a priority tie"/]:::io
+
+  req --> dates --> before --> run
+  after -- ROLLBACK --> resp
+
+  classDef io fill:#EEF2FF,stroke:#6366F1,color:#1E1B4B
+  style tx fill:#F0FDF4,stroke:#22C55E

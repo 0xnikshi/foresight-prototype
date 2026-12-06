@@ -6,6 +6,19 @@ A prototype that decides which policies (pay and work schedules, PTO, sick and p
 
 Built with TypeScript throughout: a [Hono](https://hono.dev) + SQLite (`better-sqlite3`) + Zod API, and a [Vue 3](https://vuejs.org) + Vite admin UI. Tests use Vitest.
 
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/dashboard.png" alt="Dashboard: coverage check, upcoming date-driven changes and recent assignment changes"></td>
+    <td width="50%"><img src="docs/images/employee.png" alt="Employee profile: each policy with the rule that decided it, and the rule that matched but didn't apply, with the reason"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Dashboard: coverage check, upcoming changes, recent assignment events</sub></td>
+    <td align="center"><sub>Every policy with the rule that decided it, and why the runner-up lost</sub></td>
+  </tr>
+</table>
+
+**Docs:** [Architecture, with diagrams](ARCHITECTURE.md) · [Design doc (§1–§4)](#1-model) · [Appendix: API, auth, code layout, trade-offs](docs/appendix.md)
+
 ## Run it
 
 Requires Node 20.19 or newer; `.nvmrc` pins Node 22, which installs without engine warnings (`nvm install && nvm use`). On an older Node, `npm install` and the `dev`/`start` scripts stop straight away with a message saying so.
@@ -79,7 +92,7 @@ curl -H "$AUTH" -X PATCH "127.0.0.1:5000/api/employees/E-003?dryRun=true" -H 'co
 
 ---
 
-> **Design doc** (§1–§4). The [appendix](docs/appendix.md) has the full API, auth, code layout and trade-offs.
+> **Design doc** (§1–§4). [ARCHITECTURE.md](ARCHITECTURE.md) draws each flow step by step; the [appendix](docs/appendix.md) has the full API, auth, code layout and trade-offs.
 
 ## 1. Model
 
@@ -95,7 +108,7 @@ Every basis in the brief uses the same mechanism. Location, department and emplo
 
 ### Resolution: deterministic and explainable
 
-`resolveEmployee(snapshot, catalog)` ([`resolver.ts`](src/domain/resolver.ts)) is a **pure function** shared by reads, batch resolution, previews and reconciliation, so the logic exists once.
+`resolveEmployee(snapshot, catalog)` ([`resolver.ts`](src/domain/resolver.ts)) is a **pure function** shared by reads, batch resolution, previews and reconciliation, so the logic exists once ([diagram](ARCHITECTURE.md#3-resolution-one-pure-function)).
 
 1. **Match** the rules whose window contains D and whose selector matches.
 2. **Exclude.** An `exclude` cancels `include`s of the same policy at the same or lower tier: deny wins within a tier, and a manual override can still grant.
@@ -106,45 +119,13 @@ Because the order is total, results don't depend on load order (tested). A tie s
 
 ## 2. HLD: components and how a change flows
 
-```mermaid
-flowchart LR
-  subgraph Clients
-    UI[Admin UI · Vue :3000<br/>People · Groups · Rules · Onboard · Audit]
-    SVC[Payroll / IT / LMS<br/>consumers]
-  end
-  subgraph API[Hono API :5000]
-    R[Read routes<br/>resolve · explain · assignees]
-    C[Command routes<br/>?dryRun=true for previews]
-  end
-  subgraph Core
-    CMD[Commands<br/>validate · write · log · scope]
-    REC[Reconciler<br/>recompute scope → diff]
-    RES[[Resolver<br/>pure function]]
-  end
-  subgraph DB[(SQLite → Postgres)]
-    IN[Effective-dated inputs<br/>employee_versions · group_memberships<br/>rules + rule_versions]
-    MAT[assignments<br/>materialised 'today']
-    AUD[change_log ·<br/>assignment_events]
-  end
-  JOB[Nightly job<br/>advance clock + full sweep]
+![System overview: the Admin UI calls the Hono API; commands write effective-dated inputs and the change log, then the reconciler resolves the affected people with the pure resolver and records the diff as assignment events](docs/diagrams/system-overview.svg)
 
-  UI --> R & C
-  R --> RES
-  C --> CMD --> IN
-  CMD --> AUD
-  CMD --> REC --> RES
-  RES --> IN
-  REC --> MAT & AUD
-  JOB --> REC
-  MAT -. outbox / events .-> SVC
-```
+**A write** ("Carla relocates to CA on 2027-02-01", [sequence diagram](ARCHITECTURE.md#4-the-write-path)) runs as one transaction:
 
-**A write** ("Carla relocates to CA on 2027-02-01") runs as one transaction:
-
-1. **Command.** Validate, then split Carla's attribute version at the effective date. History before it is never rewritten.
-2. **Change log.** Append `{actor, entity, before, after, effective_date}`.
-3. **Scope.** Static analysis of the rules finds who could be affected: the employee if a rule reads a changed key (plus old and new manager for `managerId`), the member if a rule uses the group, a rule's `employees` list, or else everyone.
-4. **Reconcile.** Resolve the scope as of today, diff against `assignments`, apply `added` / `removed` / `reattributed`, log each as an `assignment_event` linked to the change, and return the diff.
+1. **Command.** Validate, split Carla's attribute version at the effective date (history before it is never rewritten), and append `{actor, entity, before, after, effective_date}` to the change log.
+2. **Scope.** Static analysis of the rules' selectors finds who could be affected: only Carla, and only if some rule reads `state` ([every case](ARCHITECTURE.md#4-the-write-path)).
+3. **Reconcile.** Resolve the scope as of today, diff against `assignments`, apply `added` / `removed` / `reattributed`, log each as an `assignment_event` linked to the change, and return the diff.
 
 **Time-driven changes** (tenure thresholds, future-dated edits, rule windows) need no bookkeeping: the **nightly job** advances the clock and recomputes.
 
@@ -154,7 +135,7 @@ flowchart LR
 
 - **Writing rules.** A form builds the condition (*all* or *any* of rows like `Tenure at least 2 years`) from known values, groups and people, with a live English preview. JSON is an advanced toggle.
 - **Precedence you can see.** Rules are listed per slot in precedence order, so the list *is* the conflict policy. Every save or delete previews who gains and loses what, and warns about real ties and coverage gaps from today on.
-- **Onboarding and attribute changes.** Before a hire is saved, the form shows every policy they'll get and why, any required slot they'd miss, now or later ("Priya will have no Holiday calendar"), and knock-on effects for others. Relocations, department or group changes and terminations preview gains, losses and gaps.
+- **Onboarding and attribute changes.** Before a hire is saved, the form shows every policy they'll get and why, any required slot they'd miss now or later ("Priya will have no Holiday calendar") and knock-on effects; relocations, department or group changes and terminations preview gains, losses and gaps.
 - **Explainability.** Each policy shows its deciding rule, and "matched but didn't apply" answers "why *not* X?".
 
 ### Initial setup (steps 3–4 built; 1–2 seeded here)
@@ -203,8 +184,7 @@ GET    /api/employees/:id/explain?date= → {facts, explanation, history}
 POST   /api/employees {id, name, hireDate, attributes} → write result
 PATCH  /api/employees/:id {effectiveDate, changes} → write result
 POST   /api/rules {name, policyId, selector, priority, …} → write result
-PATCH  /api/rules/:id {any subset} → new version + write result
-POST   /api/groups/:id/members {employeeId, effectiveDate} → write result
+       (PATCH /api/rules/:id adds an immutable new version)
 GET    /api/audit/assignments?changeId= → events with their cause
 POST   /api/admin/clock {date} → nightly job for that date
 POST   /api/admin/reconcile → full sweep (any diff = drift)

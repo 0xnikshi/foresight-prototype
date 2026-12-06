@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="590" viewBox="0 0 860 590" font-family="Helvetica, Arial, sans-serif">
+<title>How one policy slot is resolved</title>
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker></defs>
+<rect width="860" height="590" fill="#FFFFFF"/>
+<rect x="30" y="16" width="430" height="62" rx="8" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.2"/>
+<text x="245.0" y="35.0" font-size="13" font-weight="bold" fill="#1E1B4B" text-anchor="middle" >Input: one employee on date D</text>
+<text x="245.0" y="53.0" font-size="11.5" font-weight="normal" fill="#3730A3" text-anchor="middle" >snapshot: attributes · tenureYears, isManager, directReports · groups</text>
+<text x="245.0" y="69.0" font-size="11.5" font-weight="normal" fill="#3730A3" text-anchor="middle" >+ the rule catalogue (current version of every rule)</text>
+<path d="M245.0,78 L245.0,110" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="30" y="110" width="430" height="62" rx="8" fill="#FFFFFF" stroke="#22C55E" stroke-width="1.2"/>
+<text x="245.0" y="129.0" font-size="13" font-weight="bold" fill="#0F172A" text-anchor="middle" >1 · Match</text>
+<text x="245.0" y="147.0" font-size="11.5" font-weight="normal" fill="#475569" text-anchor="middle" >the rule's window [from, to) contains D</text>
+<text x="245.0" y="163.0" font-size="11.5" font-weight="normal" fill="#475569" text-anchor="middle" >and its selector is true for the snapshot</text>
+<rect x="540" y="110" width="290" height="62" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="685.0" y="137.0" font-size="13" font-weight="bold" fill="#475569" text-anchor="middle" >Not a candidate</text>
+<text x="685.0" y="155.0" font-size="11.5" font-weight="normal" fill="#64748B" text-anchor="middle" >the rule is simply ignored</text>
+<path d="M460,141.0 L540,141.0" fill="none" stroke="#475569" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arr)"/>
+<text x="500.0" y="134.0" font-size="10.5" font-weight="normal" fill="#475569" text-anchor="middle" font-style="italic">no</text>
+<path d="M245.0,172 L245.0,204" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="30" y="204" width="430" height="62" rx="8" fill="#FFFFFF" stroke="#22C55E" stroke-width="1.2"/>
+<text x="245.0" y="223.0" font-size="13" font-weight="bold" fill="#0F172A" text-anchor="middle" >2 · Exclude</text>
+<text x="245.0" y="241.0" font-size="11.5" font-weight="normal" fill="#475569" text-anchor="middle" >an exclude rule cancels includes of the same policy</text>
+<text x="245.0" y="257.0" font-size="11.5" font-weight="normal" fill="#475569" text-anchor="middle" >at the same or a lower tier: deny wins within a tier</text>
+<rect x="540" y="204" width="290" height="62" rx="8" fill="#FEF2F2" stroke="#F87171" stroke-width="1.2"/>
+<text x="685.0" y="223.0" font-size="13" font-weight="bold" fill="#7F1D1D" text-anchor="middle" >Rejected</text>
+<text x="685.0" y="241.0" font-size="11.5" font-weight="normal" fill="#991B1B" text-anchor="middle" >Excluded by rule “Contractors: no</text>
+<text x="685.0" y="257.0" font-size="11.5" font-weight="normal" fill="#991B1B" text-anchor="middle" >Google Workspace” (employment type …)</text>
+<path d="M460,235.0 L540,235.0" fill="none" stroke="#475569" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arr)"/>
+<text x="500.0" y="228.0" font-size="10.5" font-weight="normal" fill="#475569" text-anchor="middle" font-style="italic">excluded</text>
+<path d="M245.0,266 L245.0,298" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="30" y="298" width="430" height="62" rx="8" fill="#FFFFFF" stroke="#22C55E" stroke-width="1.2"/>
+<text x="245.0" y="317.0" font-size="13" font-weight="bold" fill="#0F172A" text-anchor="middle" >3 · Order: a total order</text>
+<text x="245.0" y="335.0" font-size="11.5" font-weight="normal" fill="#475569" text-anchor="middle" >tier (override ▸ rule ▸ default), then priority</text>
+<text x="245.0" y="351.0" font-size="11.5" font-weight="normal" fill="#475569" text-anchor="middle" >high to low, then rule id, oldest first</text>
+<rect x="540" y="298" width="290" height="62" rx="8" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.2"/>
+<text x="685.0" y="317.0" font-size="13" font-weight="bold" fill="#78350F" text-anchor="middle" >tieBroken</text>
+<text x="685.0" y="335.0" font-size="11.5" font-weight="normal" fill="#92400E" text-anchor="middle" >the result is flagged, and saving</text>
+<text x="685.0" y="351.0" font-size="11.5" font-weight="normal" fill="#92400E" text-anchor="middle" >a rule that creates a tie warns</text>
+<path d="M460,329.0 L540,329.0" fill="none" stroke="#475569" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arr)"/>
+<text x="500.0" y="322.0" font-size="10.5" font-weight="normal" fill="#475569" text-anchor="middle" font-style="italic">tie</text>
+<path d="M245.0,360 L245.0,392" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="30" y="392" width="430" height="80" rx="8" fill="#FFFFFF" stroke="#22C55E" stroke-width="1.2"/>
+<text x="245.0" y="412.0" font-size="13" font-weight="bold" fill="#0F172A" text-anchor="middle" >4 · Decide by cardinality</text>
+<text x="245.0" y="430.0" font-size="11.5" font-weight="normal" fill="#475569" text-anchor="middle" >single: the first candidate wins, else the slot default</text>
+<text x="245.0" y="446.0" font-size="11.5" font-weight="normal" fill="#475569" text-anchor="middle" >multi: every policy left; its first rule decides,</text>
+<text x="245.0" y="462.0" font-size="11.5" font-weight="normal" fill="#475569" text-anchor="middle" >the other rules are kept as alsoGrantedBy</text>
+<rect x="540" y="392" width="290" height="80" rx="8" fill="#FEF2F2" stroke="#F87171" stroke-width="1.2"/>
+<text x="685.0" y="420.0" font-size="13" font-weight="bold" fill="#7F1D1D" text-anchor="middle" >Rejected</text>
+<text x="685.0" y="438.0" font-size="11.5" font-weight="normal" fill="#991B1B" text-anchor="middle" >Only one Pay schedule allowed; a manual</text>
+<text x="685.0" y="454.0" font-size="11.5" font-weight="normal" fill="#991B1B" text-anchor="middle" >override outranks an assignment rule</text>
+<path d="M460,432.0 L540,432.0" fill="none" stroke="#475569" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arr)"/>
+<text x="500.0" y="425.0" font-size="10.5" font-weight="normal" fill="#475569" text-anchor="middle" font-style="italic">single: the rest</text>
+<path d="M245.0,472 L245.0,504" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="30" y="504" width="430" height="72" rx="8" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.2"/>
+<text x="245.0" y="520.0" font-size="13" font-weight="bold" fill="#1E1B4B" text-anchor="middle" >Output: the slot's result</text>
+<text x="245.0" y="538.0" font-size="11.5" font-weight="normal" fill="#3730A3" text-anchor="middle" >policies, each with its deciding rule and version</text>
+<text x="245.0" y="554.0" font-size="11.5" font-weight="normal" fill="#3730A3" text-anchor="middle" >rejected alternatives, each with its reason</text>
+<text x="245.0" y="570.0" font-size="11.5" font-weight="normal" fill="#3730A3" text-anchor="middle" >tieBroken · an empty required slot is a coverage gap</text>
+<text x="685.0" y="530" font-size="11.5" font-weight="normal" fill="#64748B" text-anchor="middle" font-style="italic">Rejected alternatives are what the UI</text>
+<text x="685.0" y="546" font-size="11.5" font-weight="normal" fill="#64748B" text-anchor="middle" font-style="italic">shows as “matched but didn’t apply”:</text>
+<text x="685.0" y="562" font-size="11.5" font-weight="normal" fill="#64748B" text-anchor="middle" font-style="italic">the answer to “why not X?”</text>
+</svg>

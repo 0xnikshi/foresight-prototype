@@ -1,0 +1,16 @@
+flowchart LR
+  data[/"<b>Effective-dated inputs</b><br/>tenure thresholds<br/>future-dated changes<br/>rule windows"/]:::data
+  job(["Nightly job<br/>clock → D"]):::actor
+  sweep["reconcile(all)<br/>as of D"]
+  ev[/"apply the diff,<br/>log assignment_events"/]:::io
+  fc["Forecast<br/>changeDates()"]
+  up[/"Upcoming changes<br/>on the dashboard"/]:::io
+
+  job --> sweep
+  data --> sweep
+  sweep --> ev
+  data --> fc --> up
+
+  classDef actor fill:#FFFFFF,stroke:#94A3B8,color:#334155
+  classDef io fill:#EEF2FF,stroke:#6366F1,color:#1E1B4B
+  classDef data fill:#FFFBEB,stroke:#F59E0B,color:#78350F

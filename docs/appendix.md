@@ -1,6 +1,6 @@
 # Foresight: design doc appendix
 
-Reference material that supports the [design doc in the README](../README.md#1-model), kept out of it so the doc stays within five pages.
+Reference material that supports the [design doc in the README](../README.md#1-model), kept out of it so the doc stays within five pages. The [architecture doc](../ARCHITECTURE.md) draws the system and each flow as diagrams.
 
 - [A. API reference](#a-api-reference)
 - [B. Authentication and sign-in protection](#b-authentication-and-sign-in-protection)

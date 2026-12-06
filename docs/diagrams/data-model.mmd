@@ -1,0 +1,13 @@
+erDiagram
+  direction LR
+  policy_types ||--|{ policies : "offers"
+  policy_types |o--o| policies : "default"
+  rules ||--|{ rule_versions : "immutable versions"
+  rule_versions }o--|| policies : "grants or denies"
+  employees ||--|{ employee_versions : "effective-dated"
+  employees ||--o{ group_memberships : ""
+  groups ||--o{ group_memberships : ""
+  employees ||--o{ assignments : "today"
+  assignments }o--|| policies : ""
+  employees ||--o{ assignment_events : ""
+  change_log ||--o{ assignment_events : "caused"

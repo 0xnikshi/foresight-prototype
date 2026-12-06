@@ -1,0 +1,38 @@
+---
+config:
+  sequence:
+    width: 100
+    actorMargin: 16
+    messageMargin: 28
+---
+sequenceDiagram
+  autonumber
+  actor HR as HR admin
+  participant UI as Admin UI
+  participant API as API
+  participant CMD as Commands
+  participant REC as Reconciler
+  participant RES as Resolver
+  participant DB as SQLite
+
+  HR->>UI: Carla: CA from 2027-02-01
+  UI->>API: PATCH ?dryRun=true
+  API->>CMD: previewUpdate()
+  Note over CMD,DB: run the command, then roll back
+  CMD-->>UI: diff + coverage gaps
+  UI-->>HR: gains, losses, gaps
+  HR->>UI: Save
+  UI->>API: PATCH (save)
+  rect rgb(240, 253, 244)
+    API->>CMD: updateEmployee()
+    CMD->>DB: split employee_versions at 2027-02-01
+    CMD->>DB: INSERT change_log (actor, before, after)
+    Note over CMD: scope: a rule reads "state"<br/>→ [E-003]
+    CMD->>REC: reconcile([E-003])
+    REC->>DB: load snapshot as of today
+    REC->>RES: resolveEmployee()
+    RES-->>REC: slots + reasons
+    REC->>DB: diff, apply, INSERT assignment_events
+  end
+  API-->>UI: changeId + diff
+  Note over REC,DB: Steps 8–15 are one transaction. The move is<br/>future-dated, so today's diff is empty: the<br/>nightly sweep on 2027-02-01 applies it.
