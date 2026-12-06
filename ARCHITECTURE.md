@@ -1,22 +1,31 @@
-# Foresight architecture
+<h1 align="center">Foresight architecture</h1>
 
-How the policy-assignment engine is put together, shown as diagrams. The [README](README.md#1-model) design doc gives the reasoning and trade-offs; the [appendix](docs/appendix.md) has the full API, auth and code layout.
+<p align="center">
+  How the policy-assignment engine is put together: the system, its data, and each flow, as diagrams.<br>
+  <a href="README.md">README</a> · <a href="README.md#design-doc">Design doc</a> · <a href="docs/appendix.md">Appendix</a>
+</p>
 
-**Contents**
+The [design doc](README.md#design-doc) gives the reasoning and trade-offs, and the [appendix](docs/appendix.md) has the full API, auth and code layout. This document shows how the pieces fit and how each flow runs.
 
-1. [System overview](#1-system-overview)
-2. [Data model](#2-data-model)
-3. [Resolution: one pure function](#3-resolution-one-pure-function)
-4. [The write path](#4-the-write-path)
-5. [Previews and coverage checks](#5-previews-and-coverage-checks)
-6. [Time-driven changes](#6-time-driven-changes)
-7. [Auditability: "why does X have Y as of Z?"](#7-auditability-why-does-x-have-y-as-of-z)
-8. [Why it stays correct](#8-why-it-stays-correct)
-9. [From prototype to production](#9-from-prototype-to-production)
+| # | Section | What it covers |
+|---|---|---|
+| 1 | [System overview](#1-system-overview) | Layers, components and where their code lives |
+| 2 | [Data model](#2-data-model) | Effective-dated inputs, the materialised output, the audit trail |
+| 3 | [Resolution](#3-resolution-one-pure-function) | The pure function that decides every policy |
+| 4 | [The write path](#4-the-write-path) | Preview, save, scope, reconcile |
+| 5 | [Previews and coverage](#5-previews-and-coverage-checks) | Dry runs and the dates a coverage check covers |
+| 6 | [Time-driven changes](#6-time-driven-changes) | The nightly sweep and the forecast |
+| 7 | [Auditability](#7-auditability-why-does-x-have-y-as-of-z) | “Why does X have Y as of Z?” |
+| 8 | [Why it stays correct](#8-why-it-stays-correct) | The guarantees, and how each is enforced |
+| 9 | [Prototype to production](#9-from-prototype-to-production) | Postgres, outbox, scale |
 
 ## 1. System overview
 
-![System overview: Admin UI, API, core services and storage](docs/diagrams/system-overview.svg)
+<p align="center">
+  <img src="docs/diagrams/system-overview.svg" alt="System overview: Admin UI, API, core services and storage">
+  <br>
+  <sub><i>Figure 1. System overview. Solid arrows are calls and writes; the dashed arrow is a read.</i></sub>
+</p>
 
 | Layer | Code | Responsibility |
 |---|---|---|
@@ -33,7 +42,11 @@ The whole stack is synchronous and runs in one process: each command is a single
 
 ## 2. Data model
 
-![Entity relationships](docs/diagrams/data-model.svg)
+<p align="center">
+  <img src="docs/diagrams/data-model.svg" alt="Entity relationships">
+  <br>
+  <sub><i>Figure 2. Data model. <code>assignments</code> and <code>assignment_events</code> are derived from the effective-dated inputs.</i></sub>
+</p>
 
 - **Inputs are effective-dated** with half-open ranges `[valid_from, valid_to)`. An attribute change splits the version covering its date; earlier history is never rewritten.
 - **Rule versions are immutable.** An edit adds version *n + 1* and moves `rules.current_version`; old versions stay for the audit trail.
@@ -44,7 +57,11 @@ Column-level schema: [README §3](README.md#schema-srcdbschemats) and [`src/db/s
 
 ## 3. Resolution: one pure function
 
-![Resolution pipeline: match, exclude, order, decide](docs/diagrams/resolution.svg)
+<p align="center">
+  <img src="docs/diagrams/resolution.svg" alt="Resolution pipeline: match, exclude, order, decide">
+  <br>
+  <sub><i>Figure 3. Resolving one slot for one employee on date D.</i></sub>
+</p>
 
 Reads, batch resolution, previews, reconciliation, coverage and forecasting all call this one function, so the rules can't drift between them.
 
@@ -54,7 +71,11 @@ Reads, batch resolution, previews, reconciliation, coverage and forecasting all 
 
 ## 4. The write path
 
-![Sequence: previewing and saving an attribute change](docs/diagrams/write-path.svg)
+<p align="center">
+  <img src="docs/diagrams/write-path.svg" alt="Sequence: previewing and saving an attribute change">
+  <br>
+  <sub><i>Figure 4. Previewing, then saving, Carla’s move to CA on 2027-02-01.</i></sub>
+</p>
 
 A command never decides assignments itself. It changes inputs, then hands a **scope** (who could be affected) to the reconciler. The scope comes from static analysis of the rules' selectors (`inputsOf`):
 
@@ -72,7 +93,11 @@ Scoping is an optimisation, not a correctness requirement (see [§8](#8-why-it-s
 
 ## 5. Previews and coverage checks
 
-![Preview: run the real command in a rolled-back transaction](docs/diagrams/preview.svg)
+<p align="center">
+  <img src="docs/diagrams/preview.svg" alt="Preview: run the real command in a rolled-back transaction" width="460">
+  <br>
+  <sub><i>Figure 5. A preview runs the real command, then rolls it back.</i></sub>
+</p>
 
 Every write route accepts `?dryRun=true`. The preview runs **the real command** in a transaction that is always rolled back, so a preview can't disagree with the commit.
 
@@ -86,13 +111,21 @@ A gap left on purpose by an exclude rule ("contractors set their own hours") is 
 
 ## 6. Time-driven changes
 
-![Time-driven changes: nightly sweep and forecast](docs/diagrams/time.svg)
+<p align="center">
+  <img src="docs/diagrams/time.svg" alt="Time-driven changes: nightly sweep and forecast">
+  <br>
+  <sub><i>Figure 6. Nothing is scheduled: dates in the inputs drive both the nightly sweep and the forecast.</i></sub>
+</p>
 
 Nothing is scheduled. Tenure thresholds, future-dated changes and rule windows are just dates in the inputs. The nightly job advances the clock and sweeps everyone; whatever now resolves differently is applied and logged against that clock change. The same dates feed the forecast, so the dashboard can list upcoming changes with their causes and diffs and fast-forward to any of them.
 
 ## 7. Auditability: "why does X have Y as of Z?"
 
-![Sequence: the explain endpoint](docs/diagrams/explain.svg)
+<p align="center">
+  <img src="docs/diagrams/explain.svg" alt="Sequence: the explain endpoint">
+  <br>
+  <sub><i>Figure 7. Answering “why does X have Y as of Z?”.</i></sub>
+</p>
 
 `GET /api/employees/:id/explain?date=Z` re-derives the answer from the effective-dated inputs. It returns:
 
@@ -123,4 +156,4 @@ More in [README §4](README.md#4-architecture-choices-and-trade-offs) and [Appen
 
 ---
 
-<sub>Diagrams live in [`docs/diagrams`](docs/diagrams). The Mermaid sources (`*.mmd`) re-render with `sh docs/diagrams/render.sh`; `system-overview.svg` and `resolution.svg` are hand-drawn SVG and are edited directly.</sub>
+<sub><b>About the diagrams.</b> They live in [`docs/diagrams`](docs/diagrams). The Mermaid sources (`*.mmd`) re-render with `sh docs/diagrams/render.sh`; `system-overview.svg` and `resolution.svg` are hand-drawn SVG and are edited directly.</sub>
