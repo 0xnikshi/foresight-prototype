@@ -107,6 +107,37 @@ describe("Bearer authentication", () => {
   });
 });
 
+describe("Request bodies", () => {
+  const post = (body?: string) => ({ method: "POST", headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body }) });
+
+  it("answers 400, not 500, when sign-in has an empty or malformed body, and doesn't count it as a failed sign-in", async () => {
+    for (const body of [undefined, "", "{", "not json"]) {
+      const res = await app.request("/api/auth/login", post(body));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: "invalid_json" });
+    }
+    const { body } = await signIn("wrong");
+    expect(body.attemptsLeft).toBe(MAX_FAILED_SIGN_INS - 1);
+  });
+
+  it("answers 400 with the missing fields when the JSON is valid but incomplete", async () => {
+    const res = await app.request("/api/auth/login", post("{}"));
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string; issues: { path: string[] }[] };
+    expect(body.error).toBe("validation_error");
+    expect(body.issues.map((i) => i.path[0]).sort()).toEqual(["password", "username"]);
+  });
+
+  it("answers 400 for an empty body on signed-in writes too, including a rule edit", async () => {
+    const { body: session } = await signIn();
+    for (const [method, path] of [["POST", "/api/rules"], ["PATCH", "/api/rules/R-001"], ["PATCH", "/api/employees/E-001"], ["POST", "/api/admin/clock"]]) {
+      const res = await app.request(path!, { method, headers: { "content-type": "application/json", ...bearer(session.token) } });
+      expect(res.status, `${method} ${path}`).toBe(400);
+      expect(await res.json()).toMatchObject({ error: "invalid_json" });
+    }
+  });
+});
+
 describe("Login lockout", () => {
   const T0 = new Date("2026-12-05T10:00:00Z");
   const at = (minutes: number) => new Date(T0.getTime() + minutes * 60_000);

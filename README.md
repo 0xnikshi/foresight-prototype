@@ -12,7 +12,7 @@
   <img alt="Vue 3" src="https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs&logoColor=white">
   <img alt="Hono" src="https://img.shields.io/badge/Hono-API-E36002?logo=hono&logoColor=white">
   <img alt="SQLite" src="https://img.shields.io/badge/SQLite-better--sqlite3-003B57?logo=sqlite&logoColor=white">
-  <img alt="Tests: 109 API + 38 UI" src="https://img.shields.io/badge/tests-109%20API%20%2B%2038%20UI-6E9F18?logo=vitest&logoColor=white">
+  <img alt="Tests: 112 API + 38 UI" src="https://img.shields.io/badge/tests-112%20API%20%2B%2038%20UI-6E9F18?logo=vitest&logoColor=white">
 </p>
 
 <p align="center">
@@ -68,7 +68,7 @@ Sign in with **`admin` / `foresight@123`**. The API checks the password and issu
 Each API start seeds a fresh in-memory sample company: **6 employees with seven years of history** (12 policy types, 45 rules), with the system date pinned to **2026-12-05** so the demo is reproducible. The seed doesn't insert rows directly. It *replays* the company's life from its founding on 2019-03-01 through the real commands, running the nightly job on every date where something changed on its own, and stamps the audit trail with the historical dates. Set `DB_PATH=foresight.db` to persist data and `CLOCK=YYYY-MM-DD` to change the start date.
 
 ```bash
-npm test            # 109 API tests + 38 UI tests (Vitest)
+npm test            # 112 API tests + 38 UI tests (Vitest)
 npm run typecheck   # tsc for the API, vue-tsc for the UI
 npm run build       # production build of the UI into web/dist
 ```
@@ -125,6 +125,8 @@ curl -H "$AUTH" -X PATCH "127.0.0.1:5000/api/employees/E-003?dryRun=true" \
   -H 'content-type: application/json' \
   -d '{"effectiveDate":"2027-02-01","changes":{"state":"CA"}}'
 ```
+
+Every endpoint is also in a Postman collection, [`postman/Foresight.postman_collection.json`](postman/Foresight.postman_collection.json): import it, start the app, and send any request (it signs in for you). **Run collection** walks the whole API in order, with tests on every request.
 
 ---
 

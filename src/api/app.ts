@@ -44,6 +44,9 @@ const signInSchema = z.object({ username: z.string().min(1), password: z.string(
 
 type Env = { Variables: { user: auth.AuthUser; expiresAt: string } };
 
+/** The request body was empty or not JSON. Answered as 400 `invalid_json`, never a 500. */
+class InvalidJsonError extends Error {}
+
 export function createApp(db: DB) {
   const app = new Hono<Env>();
 
@@ -55,12 +58,20 @@ export function createApp(db: DB) {
     if (!isISODate(d)) throw new HTTPException(400, { message: `Invalid date "${d}"` });
     return d;
   };
-  const body = async <T>(c: Context<Env>, schema: z.ZodType<T>): Promise<T> => schema.parse(await c.req.json());
+  const readJson = async (c: Context<Env>): Promise<unknown> => {
+    try {
+      return await c.req.json();
+    } catch {
+      throw new InvalidJsonError("Request body must be valid JSON");
+    }
+  };
+  const body = async <T>(c: Context<Env>, schema: z.ZodType<T>): Promise<T> => schema.parse(await readJson(c));
   const result = (r: cmd.CommandResult) => ({ ...r, assignments: presentDiff(db, r.assignments) });
   const previewOut = (p: cmd.Preview) => ({ dryRun: true, ...p, diff: presentDiff(db, p.diff) });
 
   app.onError((err, c) => {
     if (err instanceof ZodError) return c.json({ error: "validation_error", issues: err.issues }, 400);
+    if (err instanceof InvalidJsonError) return c.json({ error: "invalid_json", message: err.message }, 400);
     if (err instanceof cmd.CommandError) return c.json({ error: err.message }, err.status);
     if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
     console.error(err);
@@ -302,10 +313,10 @@ export function createApp(db: DB) {
 
   app.patch("/api/rules/:id", async (c) => {
     const id = c.req.param("id");
-    const sent = (await c.req.json()) as Record<string, unknown>;
+    const sent = await readJson(c);
     const patch = ruleSchema.partial().parse(sent);
     // Only keep keys the client sent, so schema defaults never overwrite the current version.
-    const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => k in sent)) as Partial<cmd.RuleInput>;
+    const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => k in (sent as object))) as Partial<cmd.RuleInput>;
     return c.json(dryRun(c) ? previewOut(cmd.previewRuleUpdate(db, id, clean, actor(c))) : result(cmd.updateRule(db, id, clean, actor(c))));
   });
 

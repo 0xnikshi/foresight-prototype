@@ -9,7 +9,7 @@ Reference material that supports the [design doc in the README](../README.md#1-m
 
 ## A. API reference
 
-All dates are `YYYY-MM-DD`. Every route that takes `date` defaults to the system date. Every write accepts `?dryRun=true`, which returns `{dryRun, date, diff, warnings}` and writes nothing. Write responses look like `{changeId, scope, assignments: {added, removed, reattributed, summary}, warnings}`. Every route except `POST /api/auth/login` needs `Authorization: Bearer <token>`. The signed-in user's email is recorded as the actor of every change; clients can't set it.
+All dates are `YYYY-MM-DD`. Every route that takes `date` defaults to the system date. Every write accepts `?dryRun=true`, which returns `{dryRun, date, diff, warnings}` and writes nothing. Write responses look like `{changeId, scope, assignments: {added, removed, reattributed, summary}, warnings}`. Every route except `POST /api/auth/login` needs `Authorization: Bearer <token>`. The signed-in user's email is recorded as the actor of every change; clients can't set it. Errors: 400 `invalid_json` (empty or malformed body) or `validation_error` (with `issues`), 401 without a valid token, 404, 409 and 429. Every route below is in the Postman collection [`postman/Foresight.postman_collection.json`](../postman/Foresight.postman_collection.json), with sample bodies and tests.
 
 | Method & path | Request | Response |
 |---|---|---|

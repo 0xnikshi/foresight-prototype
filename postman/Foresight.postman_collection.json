@@ -1,0 +1,2145 @@
+{
+  "info": {
+    "name": "Foresight API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Every endpoint of the Foresight policy assignment API (34), with sample bodies from the seeded company.\n\n**Setup**\n1. Start the app: `npm run dev` (the API listens on http://127.0.0.1:5000 and reseeds on every start).\n2. Import this file into Postman. `baseUrl`, `username` and `password` are collection variables.\n3. Send any request. The collection signs in for you and keeps the Bearer token in `{{token}}`, signing in again when it expires.\n\n**Run the whole collection** (Run collection, in order) against a freshly started API: the requests build on each other (hire, then a rule that fixes the new hire's coverage gap, then audit of what changed), and every request has tests. Restart the API to run it again from the sample data.\n\n**Conventions**\n- Dates are `YYYY-MM-DD` and default to today's demo clock (2026-12-05). Most reads take `?date=` for any other date.\n- Every write accepts `?dryRun=true`: it returns `{dryRun, date, diff, warnings}` (plus `coverage` where relevant) and writes nothing.\n- Errors: 400 `invalid_json` or `validation_error`, 401 without a valid token, 404 unknown or not employed, 409 conflicts, 429 sign-in lockouts."
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Sign in automatically when there's no token or it has expired (skipped for the sign-in request itself).",
+          "if (pm.request.url.getPath().endsWith(\"/api/auth/login\")) return;",
+          "const token = pm.collectionVariables.get(\"token\");",
+          "const expiresAt = Date.parse(pm.collectionVariables.get(\"tokenExpiresAt\") || \"\");",
+          "if (token && expiresAt > Date.now() + 30000) return;",
+          "pm.sendRequest({",
+          "  url: pm.variables.get(\"baseUrl\") + \"/api/auth/login\",",
+          "  method: \"POST\",",
+          "  header: { \"Content-Type\": \"application/json\" },",
+          "  body: { mode: \"raw\", raw: JSON.stringify({ username: pm.variables.get(\"username\"), password: pm.variables.get(\"password\") }) },",
+          "}, (err, res) => {",
+          "  if (err || res.code !== 200) { console.error(\"Automatic sign-in failed\", err || res.json()); return; }",
+          "  const s = res.json();",
+          "  pm.collectionVariables.set(\"token\", s.token);",
+          "  pm.collectionVariables.set(\"tokenExpiresAt\", s.expiresAt);",
+          "});"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Remember the change id from the latest write, for \"Assignment events caused by a change\".",
+          "try { const b = pm.response.json(); if (b && typeof b.changeId === \"number\") pm.collectionVariables.set(\"changeId\", String(b.changeId)); } catch (e) {}"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:5000"
+    },
+    {
+      "key": "username",
+      "value": "admin"
+    },
+    {
+      "key": "password",
+      "value": "foresight@123"
+    },
+    {
+      "key": "token",
+      "value": ""
+    },
+    {
+      "key": "tokenExpiresAt",
+      "value": ""
+    },
+    {
+      "key": "asOfDate",
+      "value": "2026-12-05"
+    },
+    {
+      "key": "employeeId",
+      "value": "E-006"
+    },
+    {
+      "key": "newEmployeeId",
+      "value": "E-007"
+    },
+    {
+      "key": "policyId",
+      "value": "shift.ca_hourly"
+    },
+    {
+      "key": "groupId",
+      "value": "book-club"
+    },
+    {
+      "key": "ruleId",
+      "value": ""
+    },
+    {
+      "key": "changeId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Auth",
+      "description": "Sign in with username and password to get a Bearer token valid for 60 minutes. The collection signs in for you automatically (see the collection's pre-request script), so you rarely need to call this yourself.",
+      "item": [
+        {
+          "name": "Sign in",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Returns `{token, tokenType, expiresIn, expiresAt, user}`. Wrong credentials: 401 with `attemptsLeft`. 5 failures lock the account for 5 minutes (429 `account_locked`); 20 failures from one IP block it for 15 minutes (429 `too_many_attempts`). Both 429s send `Retry-After`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{username}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Bearer token\", () => pm.expect(body.tokenType).to.eql(\"Bearer\"));",
+                  "pm.collectionVariables.set(\"token\", body.token);",
+                  "pm.collectionVariables.set(\"tokenExpiresAt\", body.expiresAt);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Current session",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/session",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "session"
+              ]
+            },
+            "description": "Who is signed in, and when the session ends."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"signed in as admin\", () => pm.expect(body.user.username).to.eql(pm.variables.get(\"username\")));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sign in — empty body (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "An empty or malformed body is a client error: 400 `invalid_json`. It never reaches the sign-in check, so it doesn't count as a failed attempt.",
+            "body": {
+              "mode": "raw",
+              "raw": "",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 400\", () => pm.response.to.have.status(400));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"invalid_json\", () => pm.expect(body.error).to.eql(\"invalid_json\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sign in — missing fields (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Valid JSON without the required fields: 400 `validation_error`, with one issue per missing field.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 400\", () => pm.response.to.have.status(400));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"validation_error\", () => pm.expect(body.error).to.eql(\"validation_error\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Dashboard and catalog",
+      "description": "Read-only views: the demo clock, headline numbers, the forecast, the coverage check and the policy catalog.",
+      "item": [
+        {
+          "name": "System clock",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/system",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "system"
+              ]
+            },
+            "description": "The demo clock: today's date as the system sees it. Pinned to 2026-12-05 in the sample data; `POST /api/admin/clock` moves it."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"has a clock\", () => pm.expect(body.clock).to.match(/^\\d{4}-\\d{2}-\\d{2}$/));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stats",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/stats",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "stats"
+              ]
+            },
+            "description": "Headline numbers for the dashboard: employees, rules, policy types, assignments and audit counts."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Upcoming changes (forecast)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/upcoming?days=90",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "upcoming"
+              ],
+              "query": [
+                {
+                  "key": "days",
+                  "value": "90",
+                  "description": "Look-ahead window, 1–730 days."
+                }
+              ]
+            },
+            "description": "Changes that will happen on their own in the next N days (scheduled attribute changes, rule windows, tenure anniversaries), each with its cause and the assignment diff the nightly job will apply."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"is a list\", () => pm.expect(body).to.be.an(\"array\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Coverage check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/coverage?",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "coverage"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "{{asOfDate}}",
+                  "description": "As-of date (YYYY-MM-DD). Leave disabled to use today's demo clock.",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Employees employed on the date who are missing a required policy (`gaps`), and those left out on purpose by an exclusion rule (`excluded`)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Policy types and policies",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/policy-types",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "policy-types"
+              ]
+            },
+            "description": "The 12 policy types (slots), their cardinality (`single` or `multi`), whether they're required, and their policies."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"12 policy types\", () => pm.expect(body.length).to.eql(12));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Who holds a policy",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/policies/{{policyId}}/assignees",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "policies",
+                "{{policyId}}",
+                "assignees"
+              ]
+            },
+            "description": "Everyone who holds the policy today, and the rule that gave it to them. Served from the materialised assignments table."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"is a list\", () => pm.expect(body).to.be.an(\"array\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Groups",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/groups?",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "groups"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "{{asOfDate}}",
+                  "description": "As-of date (YYYY-MM-DD). Leave disabled to use today's demo clock.",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Groups with their members on the date, scheduled joins, and the rules that reference each group."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"has the on-call group\", () => pm.expect(body.map((g) => g.id)).to.include(\"oncall\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Employees and resolution",
+      "description": "Task 2: resolve the full set of policies for any employees on any date, and explain each decision.",
+      "item": [
+        {
+          "name": "List employees",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/employees?",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "employees"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "{{asOfDate}}",
+                  "description": "As-of date (YYYY-MM-DD). Leave disabled to use today's demo clock.",
+                  "disabled": true
+                },
+                {
+                  "key": "upcoming",
+                  "value": "true",
+                  "description": "Also list accepted hires whose start date is still ahead.",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Everyone employed on the date, with their effective-dated attributes, derived facts (tenure, manager status) and groups."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"six sample employees\", () => pm.expect(body.length).to.be.at.least(6));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get employee",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/employees/{{employeeId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "employees",
+                "{{employeeId}}"
+              ]
+            },
+            "description": "One employee's record."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Assignments today",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/employees/{{employeeId}}/assignments?",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "employees",
+                "{{employeeId}}",
+                "assignments"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "{{asOfDate}}",
+                  "description": "As-of date (YYYY-MM-DD). Leave disabled to use today's demo clock.",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Every policy that applies to the employee on the date, slot by slot: the deciding rule and version, the condition that matched, other rules that also granted it, and the rules that matched but lost, with the reason."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "const shift = body.slots.find((s) => s.policyTypeId === \"shift_policy\");",
+                  "pm.test(\"Hector gets California overtime, and the US rule is kept as rejected\", () => {",
+                  "  pm.expect(shift.policies[0].policyId).to.eql(\"shift.ca_hourly\");",
+                  "  pm.expect(shift.rejected.length).to.be.above(0);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Assignments on a past date",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/employees/E-003/assignments?date=2025-03-01",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "employees",
+                "E-003",
+                "assignments"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "2025-03-01",
+                  "description": "Any date: every input is effective dated."
+                }
+              ]
+            },
+            "description": "Carla on 2025-03-01, when she was still a contractor: no paid time off and no Google Workspace."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Explain a policy",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/employees/{{employeeId}}/explain?policyTypeId=shift_policy",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "employees",
+                "{{employeeId}}",
+                "explain"
+              ],
+              "query": [
+                {
+                  "key": "policyTypeId",
+                  "value": "shift_policy",
+                  "description": "Limit to one policy type. Disable for every slot."
+                },
+                {
+                  "key": "date",
+                  "value": "{{asOfDate}}",
+                  "description": "As-of date (YYYY-MM-DD). Leave disabled to use today's demo clock.",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "\"Why does X have Y as of Z?\" The facts the resolver saw, a plain-English line per decision (including rejected rules), and the employee's assignment history with the change that caused each event."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"explains with lines\", () => pm.expect(body.explanation[0].lines.length).to.be.above(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Resolve many employees",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/resolve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "resolve"
+              ]
+            },
+            "description": "Batch resolve: any set of employees (omit `employeeIds` for everyone) on any date (omit `date` for today).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employeeIds\": [\n    \"E-003\",\n    \"E-006\"\n  ],\n  \"date\": \"2025-03-01\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"two results\", () => pm.expect(body.results.length).to.eql(2));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Resolve everyone today",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/resolve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "resolve"
+              ]
+            },
+            "description": "Everyone employed today.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Onboarding and employee changes",
+      "description": "Task 3 writes. Every write has a preview (`?dryRun=true`): the real command runs inside a transaction that is always rolled back, so the preview can't disagree with the save. Saving returns `{changeId, scope, assignments: {added, removed, reattributed, summary}, warnings}`.",
+      "item": [
+        {
+          "name": "Preview a new hire",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/employees?dryRun=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "employees"
+              ],
+              "query": [
+                {
+                  "key": "dryRun",
+                  "value": "true",
+                  "description": "Preview only: runs the real command in a rolled-back transaction and writes nothing."
+                }
+              ]
+            },
+            "description": "Every policy the new hire would get from their first day, and why, before they exist. `coverage.gaps` flags required policies they'd be missing: here, no rule gives India a holiday calendar.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{newEmployeeId}}\",\n  \"name\": \"Priya Sharma\",\n  \"hireDate\": \"2026-12-20\",\n  \"attributes\": {\n    \"department\": \"Engineering\",\n    \"title\": \"Data Analyst\",\n    \"country\": \"IN\",\n    \"state\": null,\n    \"employmentType\": \"full_time\",\n    \"payType\": \"salaried\",\n    \"managerId\": \"E-002\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"is a dry run\", () => pm.expect(body.dryRun).to.eql(true));",
+                  "pm.test(\"flags the missing holiday calendar\", () => pm.expect(JSON.stringify(body.coverage.gaps)).to.include(\"holiday_calendar\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hire",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/employees",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "employees"
+              ]
+            },
+            "description": "Creates the employee (201). A future start date is scheduled; the nightly job assigns their policies on the day.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{newEmployeeId}}\",\n  \"name\": \"Priya Sharma\",\n  \"hireDate\": \"2026-12-20\",\n  \"attributes\": {\n    \"department\": \"Engineering\",\n    \"title\": \"Data Analyst\",\n    \"country\": \"IN\",\n    \"state\": null,\n    \"employmentType\": \"full_time\",\n    \"payType\": \"salaried\",\n    \"managerId\": \"E-002\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"returns a change id\", () => pm.expect(body.changeId).to.be.a(\"number\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Preview an attribute change",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/employees/E-003?dryRun=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "employees",
+                "E-003"
+              ],
+              "query": [
+                {
+                  "key": "dryRun",
+                  "value": "true",
+                  "description": "Preview only: runs the real command in a rolled-back transaction and writes nothing."
+                }
+              ]
+            },
+            "description": "Carla relocating from New York to California on 2027-02-01: what she gains and loses on that date, and any coverage gaps the change would cause.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"effectiveDate\": \"2027-02-01\",\n  \"changes\": {\n    \"state\": \"CA\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"is a dry run\", () => pm.expect(body.dryRun).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Change attributes",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/employees/E-003",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "employees",
+                "E-003"
+              ]
+            },
+            "description": "Writes a new effective-dated version and logs the change. Future-dated, so today's assignments don't change; the nightly job applies it on the day.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"effectiveDate\": \"2027-02-01\",\n  \"changes\": {\n    \"state\": \"CA\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"returns a change id\", () => pm.expect(body.changeId).to.be.a(\"number\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Preview a termination",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/employees/{{newEmployeeId}}/terminate?dryRun=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "employees",
+                "{{newEmployeeId}}",
+                "terminate"
+              ],
+              "query": [
+                {
+                  "key": "dryRun",
+                  "value": "true",
+                  "description": "Preview only: runs the real command in a rolled-back transaction and writes nothing."
+                }
+              ]
+            },
+            "description": "What ending someone's employment would remove, and any policy their manager would lose with it.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"terminationDate\": \"2027-06-30\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"is a dry run\", () => pm.expect(body.dryRun).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Terminate",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/employees/{{newEmployeeId}}/terminate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "employees",
+                "{{newEmployeeId}}",
+                "terminate"
+              ]
+            },
+            "description": "Ends employment on the date. Every assignment is removed on that day.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"terminationDate\": \"2027-06-30\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"returns a change id\", () => pm.expect(body.changeId).to.be.a(\"number\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5. Rules",
+      "description": "Assignment rules are data: a selector (who), a policy (what), a tier (`override` or `rule`), an effect (`include` or `exclude`), a priority and an effective window. Edits create a new immutable version.",
+      "item": [
+        {
+          "name": "List rules",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/rules",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rules"
+              ]
+            },
+            "description": "Every current rule, with its policy, policy type and a plain-English condition."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"45 sample rules\", () => pm.expect(body.length).to.be.at.least(45));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get a rule with its versions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/rules/R-014",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rules",
+                "R-014"
+              ]
+            },
+            "description": "One rule and every version it has had."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"has versions\", () => pm.expect(body.versions.length).to.be.at.least(1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Preview a new rule",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/rules?dryRun=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rules"
+              ],
+              "query": [
+                {
+                  "key": "dryRun",
+                  "value": "true",
+                  "description": "Preview only: runs the real command in a rolled-back transaction and writes nothing."
+                }
+              ]
+            },
+            "description": "Who would gain or lose what, any priority ties, and coverage gaps the rule would cause or close, on every date until it takes effect.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"India gets Indian Public Holidays\",\n  \"policyId\": \"hol.in\",\n  \"tier\": \"rule\",\n  \"effect\": \"include\",\n  \"priority\": 10,\n  \"selector\": {\n    \"attr\": \"country\",\n    \"op\": \"eq\",\n    \"value\": \"IN\"\n  },\n  \"effectiveFrom\": \"2026-12-05\",\n  \"effectiveTo\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"is a dry run\", () => pm.expect(body.dryRun).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create a rule",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/rules",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rules"
+              ]
+            },
+            "description": "Creates the rule (201) and reconciles everyone it could affect. The new rule id is saved to `{{ruleId}}` for the next requests.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"India gets Indian Public Holidays\",\n  \"policyId\": \"hol.in\",\n  \"tier\": \"rule\",\n  \"effect\": \"include\",\n  \"priority\": 10,\n  \"selector\": {\n    \"attr\": \"country\",\n    \"op\": \"eq\",\n    \"value\": \"IN\"\n  },\n  \"effectiveFrom\": \"2026-12-05\",\n  \"effectiveTo\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"returns a change id\", () => pm.expect(body.changeId).to.be.a(\"number\"));",
+                  "pm.collectionVariables.set(\"ruleId\", body.ruleId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Preview a rule edit",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/rules/{{ruleId}}?dryRun=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rules",
+                "{{ruleId}}"
+              ],
+              "query": [
+                {
+                  "key": "dryRun",
+                  "value": "true",
+                  "description": "Preview only: runs the real command in a rolled-back transaction and writes nothing."
+                }
+              ]
+            },
+            "description": "Send only the fields you want to change.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"priority\": 15\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"is a dry run\", () => pm.expect(body.dryRun).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Edit a rule",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/rules/{{ruleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rules",
+                "{{ruleId}}"
+              ]
+            },
+            "description": "Writes a new rule version; earlier versions stay readable for audit.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"priority\": 15\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"returns a change id\", () => pm.expect(body.changeId).to.be.a(\"number\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Preview deleting a rule",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/rules/{{ruleId}}?dryRun=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rules",
+                "{{ruleId}}"
+              ],
+              "query": [
+                {
+                  "key": "dryRun",
+                  "value": "true",
+                  "description": "Preview only: runs the real command in a rolled-back transaction and writes nothing."
+                }
+              ]
+            },
+            "description": "Who would lose what, and any required policy people would be left without."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"is a dry run\", () => pm.expect(body.dryRun).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete a rule",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/rules/{{ruleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rules",
+                "{{ruleId}}"
+              ]
+            },
+            "description": "Soft-deletes the rule (its versions stay for audit) and reconciles."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"returns a change id\", () => pm.expect(body.changeId).to.be.a(\"number\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "6. Groups",
+      "description": "Named groups that rules can target (`{\"group\": \"oncall\"}`). Membership is effective dated and reconciles only the member.",
+      "item": [
+        {
+          "name": "Create a group",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/groups",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "groups"
+              ]
+            },
+            "description": "Group ids are lowercase letters, digits and dashes. 409 if it already exists.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{groupId}}\",\n  \"name\": \"Book club\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"returns a change id\", () => pm.expect(body.changeId).to.be.a(\"number\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Rename a group",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/groups/{{groupId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "groups",
+                "{{groupId}}"
+              ]
+            },
+            "description": "Renames without touching memberships or rules.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Reading circle\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"returns a change id\", () => pm.expect(body.changeId).to.be.a(\"number\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete a group",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/groups/{{groupId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "groups",
+                "{{groupId}}"
+              ]
+            },
+            "description": "409 if any current rule references the group, or it has current or scheduled members, so a delete can never silently change assignments."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"returns a change id\", () => pm.expect(body.changeId).to.be.a(\"number\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Preview adding a member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/groups/oncall/members?dryRun=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "groups",
+                "oncall",
+                "members"
+              ],
+              "query": [
+                {
+                  "key": "dryRun",
+                  "value": "true",
+                  "description": "Preview only: runs the real command in a rolled-back transaction and writes nothing."
+                }
+              ]
+            },
+            "description": "Emma joining the on-call rotation: she gains PagerDuty, because a rule targets that group.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employeeId\": \"E-005\",\n  \"effectiveDate\": \"2026-12-05\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"is a dry run\", () => pm.expect(body.dryRun).to.eql(true));",
+                  "pm.test(\"gains PagerDuty\", () => pm.expect(JSON.stringify(body.diff)).to.include(\"app.pagerduty\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Add a member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/groups/oncall/members",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "groups",
+                "oncall",
+                "members"
+              ]
+            },
+            "description": "Adds the member from the date and reconciles only them.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employeeId\": \"E-005\",\n  \"effectiveDate\": \"2026-12-05\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"returns a change id\", () => pm.expect(body.changeId).to.be.a(\"number\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Preview removing a member",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/groups/oncall/members/E-005?dryRun=true&date=2027-01-31",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "groups",
+                "oncall",
+                "members",
+                "E-005"
+              ],
+              "query": [
+                {
+                  "key": "dryRun",
+                  "value": "true",
+                  "description": "Preview only: runs the real command in a rolled-back transaction and writes nothing."
+                },
+                {
+                  "key": "date",
+                  "value": "2027-01-31",
+                  "description": "The membership ends on this date."
+                }
+              ]
+            },
+            "description": "What leaving the group on the date would remove."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"is a dry run\", () => pm.expect(body.dryRun).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Remove a member",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/groups/oncall/members/E-005?date=2027-01-31",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "groups",
+                "oncall",
+                "members",
+                "E-005"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "2027-01-31",
+                  "description": "The membership ends on this date."
+                }
+              ]
+            },
+            "description": "Ends the membership on the date."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"returns a change id\", () => pm.expect(body.changeId).to.be.a(\"number\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "7. Audit",
+      "description": "Append-only logs: every change (who, when it takes effect, before and after), and every assignment event with the change that caused it.",
+      "item": [
+        {
+          "name": "Change log",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/audit/changes?",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "audit",
+                "changes"
+              ],
+              "query": [
+                {
+                  "key": "entityId",
+                  "value": "E-003",
+                  "description": "Filter by employee, rule or group id.",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "The latest 200 changes, newest first, with before/after values."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"is a list\", () => pm.expect(body).to.be.an(\"array\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Changes to one employee",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/audit/changes?entityId=E-003",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "audit",
+                "changes"
+              ],
+              "query": [
+                {
+                  "key": "entityId",
+                  "value": "E-003",
+                  "description": "Filter by employee, rule or group id."
+                }
+              ]
+            },
+            "description": "Every logged change to Carla, including the scheduled move to California."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Assignment events for an employee",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/audit/assignments?employeeId=E-003",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "audit",
+                "assignments"
+              ],
+              "query": [
+                {
+                  "key": "employeeId",
+                  "value": "E-003",
+                  "description": "Filter by employee."
+                }
+              ]
+            },
+            "description": "Every policy Carla gained or lost, newest first, each with the change that caused it."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Assignment events caused by a change",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/audit/assignments?changeId={{changeId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "audit",
+                "assignments"
+              ],
+              "query": [
+                {
+                  "key": "changeId",
+                  "value": "{{changeId}}",
+                  "description": "Set automatically from the last write's response."
+                }
+              ]
+            },
+            "description": "Every assignment event one change caused, with no limit. `{{changeId}}` is captured from the most recent write."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "8. Admin",
+      "description": "Jobs and sign-in administration.",
+      "item": [
+        {
+          "name": "Current lockouts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/lockouts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "lockouts"
+              ]
+            },
+            "description": "Accounts and client IPs locked out right now after too many failed sign-ins."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unlock an account",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/users/{{username}}/unlock",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "users",
+                "{{username}}",
+                "unlock"
+              ]
+            },
+            "description": "Lifts an account lock so the person can sign in straight away, and clears their failed-attempt count. Logged in the audit trail when a lock was lifted. 404 for an unknown username with nothing to clear."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Full reconcile (drift check)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/reconcile",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "reconcile"
+              ]
+            },
+            "description": "Recomputes everyone from scratch. Event-driven reconciliation should leave nothing to fix, so the diff should be empty; anything it reports is drift."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"no drift\", () => { const a = body.assignments; pm.expect(a.added.length + a.removed.length).to.eql(0); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Run the nightly job (fast-forward)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/clock",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "clock"
+              ]
+            },
+            "description": "Moves the demo clock forward and runs the nightly job for each day: tenure anniversaries, future-dated changes, rule windows and future hires. Carla reaches two years on 2026-12-20 and moves to tenured PTO. Restart the API to reset the sample data.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"date\": \"2026-12-20\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"returns a change id\", () => pm.expect(body.changeId).to.be.a(\"number\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "9. Sign out",
+      "description": "",
+      "item": [
+        {
+          "name": "Sign out",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Revokes the token immediately. The collection signs in again automatically on the next request."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set(\"token\", \"\");",
+                  "pm.collectionVariables.set(\"tokenExpiresAt\", \"\");"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
