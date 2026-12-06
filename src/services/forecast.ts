@@ -92,6 +92,21 @@ export function changeDates(db: DB, from: ISODate, to: ISODate): Map<ISODate, st
   return causes;
 }
 
+/**
+ * The last date any effective-dated input takes effect (a rule window opening or closing, a scheduled attribute
+ * change or termination, a membership starting or ending), or null. After it, only anniversaries change anything.
+ */
+export function lastScheduledDate(db: DB): ISODate | null {
+  const row = db
+    .prepare(
+      `SELECT MAX(d) AS d FROM (SELECT valid_from AS d FROM employee_versions UNION ALL SELECT valid_to FROM employee_versions
+       UNION ALL SELECT valid_from FROM group_memberships UNION ALL SELECT valid_to FROM group_memberships)`,
+    )
+    .get() as { d: string | null };
+  const dates = [row.d, ...getRules(db).flatMap((r) => [r.effectiveFrom, r.effectiveTo])].filter((d): d is string => !!d);
+  return dates.length ? dates.reduce((a, b) => (b > a ? b : a)) : null;
+}
+
 /** Headline numbers for the dashboard. */
 export function stats(db: DB) {
   const one = (sql: string, ...p: unknown[]) => (db.prepare(sql).get(...p) as { n: number }).n;

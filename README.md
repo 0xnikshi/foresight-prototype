@@ -29,7 +29,7 @@ Sign in with **`admin` / `foresight@123`**. The API checks the password and issu
 Each API start seeds a fresh in-memory sample company: **6 employees with seven years of history** (12 policy types, 45 rules), with the system date pinned to **2026-12-05** so the demo is reproducible. The seed doesn't insert rows directly. It *replays* the company's life from its founding on 2019-03-01 through the real commands, running the nightly job on every date where something changed on its own, and stamps the audit trail with the historical dates. Set `DB_PATH=foresight.db` to persist data and `CLOCK=YYYY-MM-DD` to change the start date.
 
 ```bash
-npm test          # 104 API tests (drift fuzz test, forecast check, seeded history, schedules/parental/clock-in, coverage check, auth, lockout, per-IP throttling, unlock) + 37 UI tests (audit wording, readable change details, rule builder, coverage wording)
+npm test          # 109 API tests (drift fuzz test, forecast check, seeded history, schedules/parental/clock-in, coverage check, auth, lockout, per-IP throttling, unlock) + 38 UI tests (audit wording, readable change details, rule builder, coverage wording)
 npm run typecheck # tsc for the API, vue-tsc for the UI
 npm run build     # production build of the UI into web/dist
 ```
@@ -154,7 +154,7 @@ flowchart LR
 
 - **Writing rules.** A form builds the condition (*all* or *any* of rows like `Tenure at least 2 years`) from known values, groups and people, with a live English preview. JSON is an advanced toggle.
 - **Precedence you can see.** Rules are listed per slot in precedence order, so the list *is* the conflict policy. Every save or delete previews who gains and loses what, and warns about real ties and anyone left without a required policy on any date until it takes effect.
-- **Onboarding and attribute changes.** Before a hire is saved, the form shows every policy they'll get and why, any required slot they'd miss ("Priya will have no Holiday calendar"), and knock-on effects for others. A relocation, department or group change, or termination previews what's gained and lost, gaps included.
+- **Onboarding and attribute changes.** Before a hire is saved, the form shows every policy they'll get and why, any required slot they'd miss, now or later ("Priya will have no Holiday calendar"), and knock-on effects for others. A relocation, department or group change, or termination previews what's gained and lost, gaps included.
 - **Explainability.** Each policy shows its deciding rule, and "matched but did not apply" answers "why *not* X?".
 
 ### Initial setup (steps 3–4 built; 1–2 seeded here)

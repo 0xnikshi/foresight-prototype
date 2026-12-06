@@ -49,3 +49,14 @@ export function addDays(date: ISODate, days: number): ISODate {
 function daysBetween(a: ISODate, b: ISODate): number {
   return (Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000;
 }
+
+/**
+ * The days around when tenure counted from `hire` crosses `years` (the day before, of, and after), so a check on
+ * each of them sees both sides of a "tenure ≥ / > / < / ≤ years" condition. For whole years that is the anniversary.
+ */
+export function tenureCrossing(hire: ISODate, years: number): ISODate[] {
+  const whole = Math.floor(years);
+  const anniversary = addYears(hire, whole);
+  const day = addDays(anniversary, Math.ceil((years - whole) * daysBetween(anniversary, addYears(hire, whole + 1))));
+  return [addDays(day, -1), day, addDays(day, 1)];
+}

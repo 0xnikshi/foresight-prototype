@@ -11,10 +11,19 @@ export const firstName = (name: string) => name.trim().split(/\s+/)[0] || "This 
 /** "A", "A or B", "A, B or C". */
 const either = (items: string[]) => (items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`);
 
-/** "Priya will have no Holiday calendar", or null when nothing is missing. */
-export function missingSentence(name: string, gaps: CoverageEntry[]): string | null {
+/**
+ * "Priya will have no Holiday calendar", or null when nothing is missing. Given `date` (the first day checked) and
+ * dated gaps, gaps that don't simply start that day say when: "Priya will have no Holiday calendar, and no Work
+ * schedule from Mar 1, 2027".
+ */
+export function missingSentence(name: string, gaps: (CoverageEntry & { from?: string; until?: string | null })[], date?: string): string | null {
   if (!gaps.length) return null;
-  return `${firstName(name)} will have no ${either(gaps.map((g) => g.policyTypeName))}`;
+  const byWhen = new Map<string, string[]>();
+  for (const g of gaps) {
+    const w = date && g.from ? when({ from: g.from, until: g.until }, date) : "";
+    byWhen.set(w, [...(byWhen.get(w) ?? []), g.policyTypeName]);
+  }
+  return `${firstName(name)} will have ${[...byWhen].map(([w, types]) => `no ${either(types)}${w}`).join(", and ")}`;
 }
 
 /** "After this change, Emma will have no Holiday calendar", or null. For the attribute-change preview. */

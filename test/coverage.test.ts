@@ -7,6 +7,8 @@ import { ensureUser } from "../src/services/auth.js";
 import * as cmd from "../src/services/commands.js";
 import { compareCoverage, coverage, type CoverageEntry } from "../src/services/coverage.js";
 import { resolveMany } from "../src/services/reconciler.js";
+import { tenureCrossing } from "../src/domain/dates.js";
+import { tenureThresholds } from "../src/domain/selector.js";
 
 let db: DB;
 beforeEach(() => {
@@ -154,6 +156,9 @@ describe("onboarding preview flags coverage gaps before the hire is saved", () =
           policyTypeId: "holiday_calendar",
           policyTypeName: "Holiday calendar",
           reason: "No rule matches and Holiday calendar has no default",
+          isNew: true,
+          from: TODAY,
+          until: null,
         },
       ],
       excluded: [],
@@ -421,5 +426,51 @@ describe("group membership and termination previews check coverage from today un
     expect(leaving.coverage).toEqual({ gaps: [], excluded: [], resolved: [] });
     const joining = (await (await post("/api/groups/oncall/members?dryRun=true", { employeeId: "E-005", effectiveDate: TODAY })).json()) as Body;
     expect(joining.coverage.gaps).toEqual([]);
+  });
+});
+
+describe("onboarding preview checks coverage from the hire date onward", () => {
+  const spans = (entries: { employeeId: string; policyTypeId: string; isNew: boolean; from: string; until: string | null }[]) =>
+    entries.map((e) => `${e.employeeId}:${e.policyTypeId}:${e.isNew ? "new" : "old"}:${e.from}→${e.until ?? "…"}`);
+  const hireOn = (hireDate: string, country = "IN", state: string | null = null) =>
+    cmd.previewHire(
+      db,
+      {
+        id: "E-007",
+        name: "Priya Sharma",
+        hireDate,
+        attributes: { department: "Engineering", title: "Software Engineer", country, state, employmentType: "full_time", payType: "salaried", managerId: "E-002" },
+      },
+      "t",
+    );
+
+  it("a future hire is flagged for a gap that opens after their first day (the US holiday-calendar rule ends in March)", () => {
+    cmd.updateRule(db, "R-010", { effectiveTo: "2027-03-01" }, "t");
+    const p = hireOn("2027-01-15", "US", "CA");
+    expect(spans(p.coverage.gaps)).toEqual(["E-007:holiday_calendar:new:2027-03-01→…"]); // covered on Jan 15 itself
+    expect(p.coverage.resolved).toEqual([]);
+    expect((db.prepare(`SELECT COUNT(*) AS n FROM employees`).get() as { n: number }).n).toBe(6); // nothing saved
+  });
+
+  it("a gap until a scheduled rule starts is reported with its end date", () => {
+    cmd.createRule(db, { name: "Indian holiday calendar", policyId: "hol.in", selector: { attr: "country", op: "eq", value: "IN" }, tier: "rule", effect: "include", priority: 10, effectiveFrom: "2027-04-01", effectiveTo: null }, "t");
+    expect(spans(hireOn("2027-02-01").coverage.gaps)).toEqual(["E-007:holiday_calendar:new:2027-02-01→2027-04-01"]);
+  });
+
+  it("follows tenure past the last scheduled date: a rule that covers people only from their first anniversary", () => {
+    rule("Indian holidays after the first year", "hol.in", { all: [{ attr: "country", op: "eq", value: "IN" }, { attr: "tenureYears", op: "gte", value: 1 }] });
+    expect(spans(hireOn("2027-01-15").coverage.gaps)).toEqual(["E-007:holiday_calendar:new:2027-01-15→2028-01-15"]);
+  });
+
+  it("a backdated hire is checked from today, not from the past hire date", () => {
+    const p = hireOn("2026-06-01");
+    expect(p.date).toBe("2026-06-01"); // the diff is still on the hire date
+    expect(spans(p.coverage.gaps)).toEqual([`E-007:holiday_calendar:new:${TODAY}→…`]);
+  });
+
+  it("finds the tenure thresholds rules use, and the days tenure crosses them", () => {
+    expect(tenureThresholds({ all: [{ attr: "country", op: "eq", value: "US" }, { not: { attr: "tenureYears", op: "in", value: [2, 5] } }, { attr: "tenureYears", op: "gte", value: 1 }] })).toEqual([2, 5, 1]);
+    expect(tenureCrossing("2027-01-15", 1)).toEqual(["2028-01-14", "2028-01-15", "2028-01-16"]);
+    expect(tenureCrossing("2027-01-15", 0.5)).toEqual(["2027-07-16", "2027-07-17", "2027-07-18"]);
   });
 });

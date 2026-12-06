@@ -79,10 +79,18 @@ const totals = computed(() => {
   return { policies: slots.reduce((n, s) => n + s.policies.length, 0), rejected: slots.reduce((n, s) => n + s.rejected.length, 0) };
 });
 
-/** Required slots the hire would have empty (no rule, no default), e.g. no holiday calendar in a new country. */
+/**
+ * Required slots the hire would have empty (no rule, no default), e.g. no holiday calendar in a new country,
+ * checked from their first day (today, if backdated) onward: a gap may open later, e.g. when a rule ends.
+ */
 const gaps = computed(() => preview.value?.coverage.gaps ?? []);
-const gapIds = computed(() => new Set(gaps.value.map((g) => g.policyTypeId)));
-const missing = computed(() => missingSentence(form.name, gaps.value));
+const firstDay = computed(() => {
+  const d = preview.value?.impact.date ?? "";
+  return d > store.clock ? d : store.clock;
+});
+/** Slot cards show the first day, so only gaps open then get the "missing" outline. */
+const gapIds = computed(() => new Set(gaps.value.filter((g) => g.from === firstDay.value).map((g) => g.policyTypeId)));
+const missing = computed(() => missingSentence(form.name, gaps.value, firstDay.value));
 
 async function onPreview() {
   const b = body();

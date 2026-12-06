@@ -12,11 +12,12 @@ import { withRollback, type DB } from "../db/connection.js";
 import { getClock, getEmployee, getRule, getRules, loadSnapshots } from "../db/repo.js";
 import { nowISO } from "../db/wallclock.js";
 import { diffAssignments, type AssignmentDiff } from "../domain/diff.js";
-import { evaluate, inputsOf } from "../domain/selector.js";
+import { tenureCrossing } from "../domain/dates.js";
+import { evaluate, inputsOf, tenureThresholds } from "../domain/selector.js";
 import type { AttrValue, ISODate, Rule, Selector } from "../domain/types.js";
 import { unlockUser } from "./auth.js";
 import { compareCoverage, coverageIn, type ChangeCoverage } from "./coverage.js";
-import { changeDates } from "./forecast.js";
+import { changeDates, lastScheduledDate } from "./forecast.js";
 import { reconcile, resolveFlat, type Scope } from "./reconciler.js";
 
 export class CommandError extends Error {
@@ -405,11 +406,19 @@ function previewWith<T>(db: DB, date: ISODate, scope: Scope, mutate: () => { war
 
 const atLeastToday = (db: DB, d: ISODate) => (d > getClock(db) ? d : getClock(db));
 
-export function previewHire(db: DB, input: HireInput, actor: string): Preview {
+/**
+ * The hire's diff (them and their manager), plus their own coverage from their first day onward (today, if the
+ * hire is backdated). After the last scheduled date in the data their policies can only change when their tenure
+ * crosses a threshold some rule uses, so checking up to the later of those, on every date in between, covers
+ * every state they will be in: e.g. a rule that ends after they start, or one that only covers their first year.
+ */
+export function previewHire(db: DB, input: HireInput, actor: string): CoveragePreview {
   const mgr = input.attributes.managerId;
-  return preview(db, input.hireDate, [input.id, ...(typeof mgr === "string" ? [mgr] : [])], () => {
-    applyHire(db, input, actor);
-  });
+  const thresholds = [...new Set(getRules(db).flatMap((r) => tenureThresholds(r.selector)))];
+  const bounds = [lastScheduledDate(db), ...thresholds.flatMap((t) => tenureCrossing(input.hireDate, t))];
+  const scope = [input.id, ...(typeof mgr === "string" ? [mgr] : [])];
+  const opts = { from: atLeastToday(db, input.hireDate), coverageScope: [input.id] };
+  return previewWindowCoverage(db, input.hireDate, scope, bounds, () => void applyHire(db, input, actor), opts);
 }
 
 /** A preview that also says who would be left without a required policy (and whose gap it fixes). */
@@ -426,12 +435,20 @@ export type CoveragePreview = Preview & { coverage: ChangeCoverage };
  * Coverage only changes when an effective-dated input does, so today plus each `changeDates` date in the
  * window (and the change's own new boundaries, which exist only inside the rollback) is every state there is.
  */
-function previewWindowCoverage(db: DB, date: ISODate, scope: Scope, bounds: (ISODate | null)[], mutate: () => void): CoveragePreview {
-  const today = getClock(db);
+function previewWindowCoverage(
+  db: DB,
+  date: ISODate,
+  scope: Scope,
+  bounds: (ISODate | null)[],
+  mutate: () => void,
+  /** `from`: where the window starts (default today). `coverageScope`: whose coverage to check (default `scope`). */
+  opts: { from?: ISODate; coverageScope?: Scope } = {},
+): CoveragePreview {
+  const start = opts.from ?? getClock(db);
   const known = bounds.filter((d): d is ISODate => d !== null);
-  const end = [date, ...known].reduce((a, b) => (b > a ? b : a));
-  const dates = [...new Set([today, ...changeDates(db, today, end).keys(), ...known.filter((d) => d > today && d <= end)])].sort();
-  const inspect = () => dates.map((d) => coverageIn(db, d, scope));
+  const end = [start, date, ...known].reduce((a, b) => (b > a ? b : a));
+  const dates = [...new Set([start, ...changeDates(db, start, end).keys(), ...known.filter((d) => d > start && d <= end)])].sort();
+  const inspect = () => dates.map((d) => coverageIn(db, d, opts.coverageScope ?? scope));
   const { preview: p, before, after } = previewWith(db, date, scope, mutate, inspect);
   return { ...p, coverage: compareCoverage(dates.map((d, i) => ({ date: d, before: before[i]!, after: after[i]! }))) };
 }

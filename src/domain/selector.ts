@@ -160,3 +160,12 @@ export function inputsOf(sel: Selector, acc?: SelectorInputs): SelectorInputs {
   }
   return out;
 }
+
+/** Every number a selector compares tenure with, e.g. [2] for "tenureYears ≥ 2". */
+export function tenureThresholds(sel: Selector): number[] {
+  if ("all" in sel) return sel.all.flatMap(tenureThresholds);
+  if ("any" in sel) return sel.any.flatMap(tenureThresholds);
+  if ("not" in sel) return tenureThresholds(sel.not);
+  if ("attr" in sel && sel.attr === "tenureYears") return [sel.value].flat().filter((v): v is number => typeof v === "number");
+  return [];
+}

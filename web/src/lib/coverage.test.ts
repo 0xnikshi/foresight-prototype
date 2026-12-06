@@ -72,4 +72,17 @@ describe("onboarding coverage wording", () => {
     expect(peopleResolved([{ ...gap("Holiday calendar"), from: "2027-01-01" }], D)).toEqual(["Priya Sharma will now have a Holiday calendar from Jan 1, 2027"]);
     expect(peopleResolved([], D)).toEqual([]);
   });
+
+  it("onboarding: says when a hire's gap starts or ends, if not simply from their first day", () => {
+    const at = (type: string, from: string, until: string | null = null) => ({ ...gap(type), from, until });
+    const first = "2027-01-15";
+    expect(missingSentence("Priya Sharma", [at("Holiday calendar", first)], first)).toBe("Priya will have no Holiday calendar");
+    expect(missingSentence("Priya Sharma", [at("Holiday calendar", "2027-03-01")], first)).toBe("Priya will have no Holiday calendar from Mar 1, 2027");
+    expect(missingSentence("Priya Sharma", [at("Holiday calendar", first, "2028-01-15")], first)).toBe(
+      "Priya will have no Holiday calendar from Jan 15, 2027 until Jan 15, 2028",
+    );
+    expect(missingSentence("Priya Sharma", [at("Holiday calendar", first), at("Pay schedule", first), at("Work schedule", "2027-03-01")], first)).toBe(
+      "Priya will have no Holiday calendar or Pay schedule, and no Work schedule from Mar 1, 2027",
+    );
+  });
 });
