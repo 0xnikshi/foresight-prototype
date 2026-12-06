@@ -8,7 +8,7 @@ Built with TypeScript throughout: a [Hono](https://hono.dev) + SQLite (`better-s
 
 ## Run it
 
-Requires Node 20.19 or newer (`nvm use` picks it up from `.nvmrc`). On an older Node, `npm install` and the `dev`/`start` scripts stop straight away with a message saying so.
+Requires Node 20.19 or newer; `.nvmrc` pins Node 22, which installs without engine warnings (`nvm install && nvm use`). On an older Node, `npm install` and the `dev`/`start` scripts stop straight away with a message saying so.
 
 ```bash
 npm install     # installs the API and, via postinstall, the UI in web/
@@ -51,7 +51,7 @@ Rules arrive in waves as the company grows. R-005 (Tenured PTO) was edited from 
 
 | Scenario | How |
 |---|---|
-| Why does Hector get the CA shift policy rather than the US one? | People → Hector → Shift & overtime → "1 rule matched but did not apply" |
+| Why does Hector get the CA shift policy rather than the US one? | People → Hector → Shift & overtime → "1 matched but didn't apply" |
 | Tenure threshold | Dashboard → Upcoming changes → **Fast-forward to Dec 20, 2026**. Carla reaches 2 years and moves to Tenured PTO. |
 | Future-dated relocation | Keep fast-forwarding to Jan 15, 2027. Hector's CA→TX move (entered by HR on Nov 20) swaps CA daily overtime for US weekly overtime, moves his clock-in kiosk from Oakland to Austin, and drops CA sick leave and CA trainings. |
 | Manual override | Dev (contractor) matches "contractors paid monthly", but a manual override pays him weekly. |
@@ -68,7 +68,7 @@ Rules arrive in waves as the company grows. R-005 (Tenured PTO) was edited from 
 ```bash
 # Sign in once; the token is valid for 60 minutes.
 TOKEN=$(curl -s -X POST 127.0.0.1:5000/api/auth/login -H 'content-type: application/json' \
-        -d '{"username":"admin","password":"foresight@123"}' | jq -r .token)
+        -d '{"username":"admin","password":"foresight@123"}' | node -pe 'JSON.parse(require("fs").readFileSync(0)).token')
 AUTH="Authorization: Bearer $TOKEN"
 
 curl -H "$AUTH" "127.0.0.1:5000/api/employees/E-006/assignments?date=2026-12-05"
@@ -155,7 +155,7 @@ flowchart LR
 - **Writing rules.** A form builds the condition (*all* or *any* of rows like `Tenure at least 2 years`) from known values, groups and people, with a live English preview. JSON is an advanced toggle.
 - **Precedence you can see.** Rules are listed per slot in precedence order, so the list *is* the conflict policy. Every save or delete previews who gains and loses what, and warns about real ties and coverage gaps from today on.
 - **Onboarding and attribute changes.** Before a hire is saved, the form shows every policy they'll get and why, any required slot they'd miss, now or later ("Priya will have no Holiday calendar"), and knock-on effects for others. Relocations, department or group changes and terminations preview gains, losses and gaps.
-- **Explainability.** Each policy shows its deciding rule, and "matched but did not apply" answers "why *not* X?".
+- **Explainability.** Each policy shows its deciding rule, and "matched but didn't apply" answers "why *not* X?".
 
 ### Initial setup (steps 3–4 built; 1–2 seeded here)
 
